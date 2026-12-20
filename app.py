@@ -1125,8 +1125,8 @@ def render_app(catalog, warnings: list[str]) -> None:
     }
     mobile = is_mobile_client()
     if mobile:
-        # Phones get an HTML table whose name column stays pinned while the
-        # weeks scroll sideways, so long ranges never squeeze the columns.
+        # Phones get an HTML table: weeks across in landscape, and weeks down
+        # the rows with areas across in portrait (switched by CSS orientation).
         st.html(
             build_mobile_table(
                 areas,
@@ -1135,8 +1135,6 @@ def render_app(catalog, warnings: list[str]) -> None:
                 mark_next_week=range_start == 0,
             ),
         )
-        if len(shown_weeks) > 12:
-            st.caption("Swipe the calendar sideways to see every week.")
     else:
         st.plotly_chart(
             build_heatmap(

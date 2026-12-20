@@ -278,6 +278,20 @@ def scale_color(value: float, zmin: float = -2, zmax: float = 2, scale=None) -> 
     return scale[-1][1]
 
 
+def _cell_tip(area: Area, cell: ScoredWeek) -> str:
+    """Details for one cell, matching the Plotly hover text."""
+    w = cell.week
+    vs = "colder" if cell.temp_index < 0 else "warmer"
+    miles = f"{area.distance_mi:.0f} mi" if area.distance_mi is not None else ""
+    return (
+        f"{area.name} · week of {_fmt(w.week_start)}\n"
+        f"High {w.high_f:.0f}°F  Low {w.low_f:.0f}°F\n"
+        f"Precip {w.precip_in:.2f} in\n"
+        f"{cell.band.title()} · {abs(cell.temp_index):.1f}σ {vs} than {cell.t_opt_f:.0f}°F optimal"
+        + (f"\n{miles}" if miles else "")
+    )
+
+
 def build_mobile_table(
     areas: list[Area],
     scored: dict[str, list[ScoredWeek]],
@@ -332,12 +346,14 @@ def build_mobile_table(
         "</style>",
         '<div class="cc-wrap">',
     ]
+    parts.extend(_orientation_style())
     if weeks:
         end = _fmt(weeks[-1] + timedelta(days=6))
         parts.append(
             f'<div class="cc-title">Week of {html.escape(_fmt(weeks[0]))} → {html.escape(end)}</div>'
         )
-    parts.append('<div class="cc-scroll"><table class="cc-table">')
+    # Landscape keeps areas as rows and weeks as columns.
+    parts.append('<div class="cc-land"><div class="cc-scroll"><table class="cc-table">')
     parts.append('<colgroup><col style="width:124px">' + "<col>" * n + "</colgroup>")
 
     months = dict(_month_changes(weeks))
@@ -357,16 +373,7 @@ def build_mobile_table(
     for area in areas:
         parts.append(f'<tr><th class="cc-name" title="{html.escape(area.name)}">{html.escape(area.name)}</th>')
         for cell in scored[area.id]:
-            w = cell.week
-            vs = "colder" if cell.temp_index < 0 else "warmer"
-            miles = f"{area.distance_mi:.0f} mi" if area.distance_mi is not None else ""
-            tip = (
-                f"{area.name} · week of {_fmt(w.week_start)}\n"
-                f"High {w.high_f:.0f}°F  Low {w.low_f:.0f}°F\n"
-                f"Precip {w.precip_in:.2f} in\n"
-                f"{cell.band.title()} · {abs(cell.temp_index):.1f}σ {vs} than {cell.t_opt_f:.0f}°F optimal"
-                + (f"\n{miles}" if miles else "")
-            )
+            tip = _cell_tip(area, cell)
             color = scale_color(cell.temp_index)
             parts.append(
                 f'<td{start_class} title="{html.escape(tip)}">'
@@ -384,6 +391,11 @@ def build_mobile_table(
             )
         parts.append("</tr>")
     parts.append("</tbody></table></div>")
+    if n > 12:
+        parts.append('<div class="cc-hint">Swipe sideways to see every week.</div>')
+    parts.append("</div>")
+    # Portrait flips the axes: weeks run down the rows, areas across the columns.
+    parts.append(build_mobile_portrait_table(areas, scored, weeks, mark_next_week))
     parts.append(
         '<div class="cc-legend"><span>cold</span><span class="cc-bar"></span><span>hot</span></div>'
     )
@@ -394,6 +406,105 @@ def build_mobile_table(
         '<span><span class="cc-dot" style="background:#64748b"></span>climate normal</span>'
         "</div></div>"
     )
+    return "".join(parts)
+
+
+# Portrait phones: the week column is narrow and each area column stays wide
+# enough for its name to wrap into a few short lines and for easy tapping.
+PORTRAIT_WEEK_COL = 70
+PORTRAIT_AREA_MIN = 56
+
+
+def _orientation_style() -> list[str]:
+    """Show the flipped table on phones held upright, the wide one sideways."""
+    return [
+        "<style>",
+        ".cc-port{display:none}",
+        "@media (orientation: portrait){.cc-land{display:none}.cc-port{display:block}}",
+        ".cc-hint{font-size:10px;color:#94a3b8;text-align:center;margin-top:4px}",
+        # Scrolling inside this box (instead of the page) keeps the sticky area
+        # header working; short ranges still fit without an inner scrollbar.
+        (
+            ".cc-pscroll{overflow:auto;-webkit-overflow-scrolling:touch;"
+            "max-height:calc(100vh - 110px);max-height:calc(100svh - 110px)}"
+        ),
+        (
+            ".cc-ptable{border-collapse:separate;border-spacing:0;width:100%;"
+            "table-layout:fixed;font-size:11px}"
+        ),
+        ".cc-ptable th,.cc-ptable td{padding:0;font-weight:400}",
+        (
+            f".cc-ptable .cc-pweek{{position:sticky;left:0;z-index:2;background:#111827;"
+            f"width:{PORTRAIT_WEEK_COL}px;min-width:{PORTRAIT_WEEK_COL}px;max-width:{PORTRAIT_WEEK_COL}px;"
+            "text-align:right;padding-right:6px;color:#cbd5e1;font-size:11px;white-space:nowrap}"
+        ),
+        (
+            ".cc-ptable thead th{position:sticky;top:0;z-index:3;background:#111827;"
+            "color:#e5e7eb;font-size:10px;line-height:1.15;text-align:center;vertical-align:bottom;"
+            "padding:2px 3px 5px;overflow-wrap:anywhere;hyphens:auto}"
+        ),
+        ".cc-ptable thead th.cc-pweek{z-index:4}",
+        ".cc-pdot{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:4px}",
+        ".cc-pcell{height:28px;border-bottom:1.5px solid #111827;border-right:1.5px solid #111827}",
+        ".cc-pstart .cc-pweek{box-shadow:inset -3px 0 0 #f43f5e;color:#f8fafc;font-weight:600}",
+        ".cc-pstart .cc-pcell{border-top:2px solid #f43f5e}",
+        ".cc-pmonth .cc-pcell,.cc-pmonth .cc-pweek{border-top:1px solid #334155}",
+        "</style>",
+    ]
+
+
+def build_mobile_portrait_table(
+    areas: list[Area],
+    scored: dict[str, list[ScoredWeek]],
+    weeks: list[date],
+    mark_next_week: bool = True,
+) -> str:
+    """Phone calendar flipped for portrait: weeks as rows, areas as columns.
+
+    The week column (date plus a data-source dot) stays pinned on the left and
+    the area names stay pinned at the top while the areas scroll sideways.
+    Cells carry the same title details as the landscape table.
+    """
+    n_areas = len(areas)
+    min_width = PORTRAIT_WEEK_COL + PORTRAIT_AREA_MIN * n_areas
+    parts = ['<div class="cc-port"><div class="cc-pscroll">']
+    parts.append(f'<table class="cc-ptable" style="min-width:{min_width}px">')
+    parts.append(
+        f'<colgroup><col style="width:{PORTRAIT_WEEK_COL}px">' + "<col>" * n_areas + "</colgroup>"
+    )
+    parts.append('<thead><tr><th class="cc-pweek"></th>')
+    for area in areas:
+        name = html.escape(area.name)
+        parts.append(f'<th title="{name}">{name}</th>')
+    parts.append("</tr></thead><tbody>")
+
+    sources = _source_row([scored[a.id] for a in areas]) if areas and weeks else []
+    months = dict(_month_changes(weeks))
+    for j, week in enumerate(weeks):
+        classes = []
+        if j == 0 and mark_next_week:
+            classes.append("cc-pstart")
+        if j > 0 and j in months:
+            classes.append("cc-pmonth")
+        row_attr = f' class="{" ".join(classes)}"' if classes else ""
+        label = html.escape(_fmt(week))
+        dot = ""
+        if sources:
+            color = SOURCE_COLORS.get(sources[j], "#64748b")
+            dot = f'<span class="cc-pdot" style="background:{color}" title="Data source"></span>'
+        parts.append(f'<tr{row_attr}><th class="cc-pweek">{dot}{label}</th>')
+        for area in areas:
+            cell = scored[area.id][j]
+            tip = html.escape(_cell_tip(area, cell))
+            color = scale_color(cell.temp_index)
+            parts.append(
+                f'<td title="{tip}"><div class="cc-pcell" style="background:{color}"></div></td>'
+            )
+        parts.append("</tr>")
+    parts.append("</tbody></table></div>")
+    if n_areas > 5:
+        parts.append('<div class="cc-hint">Swipe sideways to see every area.</div>')
+    parts.append("</div>")
     return "".join(parts)
 
 
