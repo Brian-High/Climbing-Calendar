@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import re
 from datetime import date
 
 import requests
@@ -28,7 +29,17 @@ from src.areas import (
     unique_id,
     upsert_user_area,
 )
-from src.calendar import DEFAULT_PALETTE, build_heatmap, source_legend
+from src.calendar import (
+    DEFAULT_PALETTE,
+    DEFAULT_RANGE,
+    RANGE_PRESETS,
+    build_heatmap,
+    build_mobile_table,
+    clamp_offset,
+    page_step,
+    preset_weeks,
+    source_legend,
+)
 from src.coverage import assess_coverage, weather_answer
 from src.lookup import FEATURED_AREAS, match_area
 from src.pin_map import render_pin_map
@@ -191,6 +202,13 @@ APP_CSS = """
   .dot {
     display: inline-block; width: 0.55rem; height: 0.55rem;
     border-radius: 99px; margin-right: 0.3rem; transform: translateY(1px);
+  }
+  /* Phones: less padding around the page and a smaller title, so the
+     calendar starts higher on the screen. */
+  @media (max-width: 640px) {
+    .block-container { padding: 0.75rem 0.6rem 2rem; }
+    h1 { font-size: 1.7rem; line-height: 1.15; padding: 0.25rem 0; }
+    .st-key-range_nav button { padding-left: 0.4rem; padding-right: 0.4rem; }
   }
 </style>
 """
@@ -861,6 +879,67 @@ def _render_add_prompt(coverage, lat: float, lon: float) -> None:
         st.info(f"{coverage.headline} {coverage.detail}")
 
 
+_MOBILE_UA = re.compile(r"Mobi|iPhone|iPod", re.IGNORECASE)
+
+
+def is_mobile_client() -> bool:
+    """True when the browser looks like a phone, from the User-Agent header."""
+    headers = getattr(st.context, "headers", None)
+    user_agent = (headers.get("User-Agent", "") if headers else "") or ""
+    return bool(_MOBILE_UA.search(user_agent))
+
+
+def _shift_range(delta: int, span: int, total: int) -> None:
+    start = int(st.session_state.get("range_start") or 0)
+    st.session_state.range_start = clamp_offset(start + delta, span, total)
+
+
+def _render_range_controls(total: int) -> tuple[int, int]:
+    """Range presets plus earlier/later paging. Returns (start, span) in weeks."""
+    st.session_state.setdefault("range_preset", DEFAULT_RANGE)
+    st.session_state.setdefault("range_start", 0)
+    st.segmented_control(
+        "Weeks to show",
+        list(RANGE_PRESETS),
+        key="range_preset",
+        required=True,
+        label_visibility="collapsed",
+        help="How many weeks the calendar shows. Use the arrows to move through the year.",
+    )
+    span = min(preset_weeks(st.session_state.get("range_preset")), total)
+    start = clamp_offset(int(st.session_state.get("range_start") or 0), span, total)
+    st.session_state.range_start = start
+    if span >= total:
+        return 0, total
+
+    step = page_step(span)
+    with st.container(horizontal=True, key="range_nav", vertical_alignment="center"):
+        st.button(
+            "Earlier",
+            icon=":material/chevron_left:",
+            key="range_earlier",
+            disabled=start == 0,
+            on_click=_shift_range,
+            args=(-step, span, total),
+        )
+        st.button(
+            "Later",
+            icon=":material/chevron_right:",
+            key="range_later",
+            disabled=start + span >= total,
+            on_click=_shift_range,
+            args=(step, span, total),
+        )
+        st.button(
+            "This week",
+            key="range_reset",
+            disabled=start == 0,
+            on_click=_shift_range,
+            args=(-total, span, total),
+        )
+    return start, span
+
+
 def render_app(catalog, warnings: list[str]) -> None:
     st.markdown(APP_CSS, unsafe_allow_html=True)
     for warning in warnings:
@@ -962,7 +1041,7 @@ def render_app(catalog, warnings: list[str]) -> None:
     st.caption(
         f"From **{home_label}** · {len(nearby)} "
         f"{'area' if len(nearby) == 1 else 'areas'} within {max_distance} mi · "
-        f"{type_label} · 52 weeks starting this week"
+        f"{type_label} · week columns start this week"
     )
     st.slider(
         "Max distance (miles)",
@@ -1028,6 +1107,9 @@ def render_app(catalog, warnings: list[str]) -> None:
             week = scored[focus.id][0]
             st.subheader(weather_answer(focus.name, week.week.high_f, week.band))
 
+    range_start, range_span = _render_range_controls(len(weeks))
+    range_end = range_start + range_span
+
     if sort_by in {"Closest", "Trip", "Near"}:
         if sort_by == "Trip":
             pick_label = "Best next week, drive included"
@@ -1037,11 +1119,37 @@ def render_app(catalog, warnings: list[str]) -> None:
             pick_label = "Best next week"
         _render_picks(areas, scored, pick_label)
 
-    st.plotly_chart(
-        build_heatmap(areas, scored, weeks, palette=DEFAULT_PALETTE),
-        width="stretch",
-    )
-    st.markdown(source_legend())
+    shown_weeks = weeks[range_start:range_end]
+    shown_scored = {
+        area.id: scored[area.id][range_start:range_end] for area in areas
+    }
+    mobile = is_mobile_client()
+    if mobile:
+        # Phones get an HTML table whose name column stays pinned while the
+        # weeks scroll sideways, so long ranges never squeeze the columns.
+        st.html(
+            build_mobile_table(
+                areas,
+                shown_scored,
+                shown_weeks,
+                mark_next_week=range_start == 0,
+            ),
+        )
+        if len(shown_weeks) > 12:
+            st.caption("Swipe the calendar sideways to see every week.")
+    else:
+        st.plotly_chart(
+            build_heatmap(
+                areas,
+                shown_scored,
+                shown_weeks,
+                palette=DEFAULT_PALETTE,
+                mark_next_week=range_start == 0,
+            ),
+            width="stretch",
+        )
+    if not mobile:
+        st.markdown(source_legend())
 
     with st.expander("Area details"):
         rows = []
