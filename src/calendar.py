@@ -26,31 +26,6 @@ YELLOW_GREEN = [
 ]
 
 
-# Time-range presets for the calendar, in weeks. The full year is 52 weeks.
-RANGE_PRESETS: dict[str, int] = {
-    "8 weeks": 8,
-    "12 weeks": 12,
-    "6 months": 26,
-    "Full year": 52,
-}
-DEFAULT_RANGE = "12 weeks"
-FULL_YEAR_WEEKS = 52
-
-
-def preset_weeks(label: str | None) -> int:
-    return RANGE_PRESETS.get(label or "", RANGE_PRESETS[DEFAULT_RANGE])
-
-
-def clamp_offset(offset: int, span: int, total: int) -> int:
-    """Keep a window of span weeks inside total weeks."""
-    return max(0, min(int(offset), max(0, total - span)))
-
-
-def page_step(span: int) -> int:
-    """Move by most of the window, keeping one week of overlap for context."""
-    return max(1, span - 1) if span < FULL_YEAR_WEEKS else span
-
-
 def _fmt(day: date) -> str:
     return f"{day.strftime('%b')} {day.day}"
 
@@ -436,7 +411,7 @@ def _orientation_style() -> list[str]:
         (
             f".cc-ptable .cc-pweek{{position:sticky;left:0;z-index:2;background:#111827;"
             f"width:{PORTRAIT_WEEK_COL}px;min-width:{PORTRAIT_WEEK_COL}px;max-width:{PORTRAIT_WEEK_COL}px;"
-            "text-align:right;padding-right:6px;color:#cbd5e1;font-size:11px;white-space:nowrap}"
+            "text-align:right;padding-right:5px;color:#cbd5e1;font-size:10px;line-height:1;white-space:nowrap}"
         ),
         (
             ".cc-ptable thead th{position:sticky;top:0;z-index:3;background:#111827;"
@@ -444,8 +419,8 @@ def _orientation_style() -> list[str]:
             "padding:2px 3px 5px;overflow-wrap:anywhere;hyphens:auto}"
         ),
         ".cc-ptable thead th.cc-pweek{z-index:4}",
-        ".cc-pdot{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:4px}",
-        ".cc-pcell{height:28px;border-bottom:1.5px solid #111827;border-right:1.5px solid #111827}",
+        ".cc-pdot{display:inline-block;width:6px;height:6px;border-radius:2px;margin-right:4px}",
+        ".cc-pcell{height:16px;border-bottom:1px solid #111827;border-right:1px solid #111827}",
         ".cc-pstart .cc-pweek{box-shadow:inset -3px 0 0 #f43f5e;color:#f8fafc;font-weight:600}",
         ".cc-pstart .cc-pcell{border-top:2px solid #f43f5e}",
         ".cc-pmonth .cc-pcell,.cc-pmonth .cc-pweek{border-top:1px solid #334155}",

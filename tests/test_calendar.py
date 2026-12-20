@@ -3,18 +3,14 @@ from __future__ import annotations
 import re
 import unittest
 from datetime import date, timedelta
+from pathlib import Path
 
 from src.areas import Area
 from src.calendar import (
-    DEFAULT_RANGE,
-    RANGE_PRESETS,
     YELLOW_GREEN,
     build_heatmap,
     build_mobile_portrait_table,
     build_mobile_table,
-    clamp_offset,
-    page_step,
-    preset_weeks,
     scale_color,
 )
 from src.scoring import ScoredWeek
@@ -60,29 +56,6 @@ def _scored(weeks: list[date]) -> list[ScoredWeek]:
             )
         )
     return out
-
-
-class RangeHelperTests(unittest.TestCase):
-    def test_default_range_is_shorter_than_a_year(self):
-        self.assertEqual(DEFAULT_RANGE, "12 weeks")
-        self.assertEqual(RANGE_PRESETS[DEFAULT_RANGE], 12)
-        self.assertEqual(RANGE_PRESETS["Full year"], 52)
-
-    def test_preset_weeks_falls_back_to_default(self):
-        self.assertEqual(preset_weeks("6 months"), 26)
-        self.assertEqual(preset_weeks(None), 12)
-        self.assertEqual(preset_weeks("nope"), 12)
-
-    def test_clamp_offset_keeps_window_inside_year(self):
-        self.assertEqual(clamp_offset(-3, 12, 52), 0)
-        self.assertEqual(clamp_offset(5, 12, 52), 5)
-        self.assertEqual(clamp_offset(50, 12, 52), 40)
-        self.assertEqual(clamp_offset(10, 52, 52), 0)
-
-    def test_paging_overlaps_one_week(self):
-        self.assertEqual(page_step(8), 7)
-        self.assertEqual(page_step(12), 11)
-        self.assertEqual(page_step(26), 25)
 
 
 class ColorTests(unittest.TestCase):
@@ -191,6 +164,12 @@ class MobilePortraitTableTests(unittest.TestCase):
             ),
         )
 
+    def test_portrait_cells_are_compact(self):
+        out = build_mobile_table(self.areas, self.scored, self.weeks)
+        self.assertIn(".cc-pcell{height:16px", out)
+        self.assertIn("font-size:10px;line-height:1", out)
+        self.assertIn(".cc-pdot{display:inline-block;width:6px;height:6px", out)
+
     def test_mobile_table_includes_both_orientations(self):
         out = build_mobile_table(self.areas, self.scored, self.weeks)
         self.assertIn('class="cc-land"', out)
@@ -199,6 +178,24 @@ class MobilePortraitTableTests(unittest.TestCase):
         self.assertIn('class="cc-ptable"', out)
         # The landscape cells are unchanged.
         self.assertEqual(out.count('class="cc-cell"'), 12 * 2)
+
+
+class AppSortAndRangeTests(unittest.TestCase):
+    def setUp(self):
+        self.source = Path(__file__).resolve().parents[1].joinpath("app.py").read_text()
+
+    def test_sort_options_and_default(self):
+        self.assertIn('SORT_OPTIONS = ["Temperature", "Trip", "Near", "A–Z"]', self.source)
+        self.assertIn('DEFAULT_SORT = "Temperature"', self.source)
+        self.assertNotIn('sort_by == "Closest"', self.source)
+        self.assertNotIn("Season curve", self.source)
+        self.assertNotIn("season_curve_key", self.source)
+        self.assertNotIn('sort_by = "Near"', self.source)
+        self.assertEqual(self.source.count("st.session_state.sort_by = DEFAULT_SORT"), 4)
+
+    def test_week_range_controls_removed(self):
+        for name in ("_render_range_controls", "_shift_range", "range_nav", "RANGE_PRESETS"):
+            self.assertNotIn(name, self.source)
 
 
 if __name__ == "__main__":
