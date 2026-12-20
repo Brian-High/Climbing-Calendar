@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import html
 from datetime import date, timedelta
+from itertools import pairwise
 
 import numpy as np
 import plotly.graph_objects as go
@@ -22,6 +24,31 @@ YELLOW_GREEN = [
     [0.88, "#d4a090"],
     [1.00, "#b85a45"],
 ]
+
+
+# Time-range presets for the calendar, in weeks. The full year is 52 weeks.
+RANGE_PRESETS: dict[str, int] = {
+    "8 weeks": 8,
+    "12 weeks": 12,
+    "6 months": 26,
+    "Full year": 52,
+}
+DEFAULT_RANGE = "12 weeks"
+FULL_YEAR_WEEKS = 52
+
+
+def preset_weeks(label: str | None) -> int:
+    return RANGE_PRESETS.get(label or "", RANGE_PRESETS[DEFAULT_RANGE])
+
+
+def clamp_offset(offset: int, span: int, total: int) -> int:
+    """Keep a window of span weeks inside total weeks."""
+    return max(0, min(int(offset), max(0, total - span)))
+
+
+def page_step(span: int) -> int:
+    """Move by most of the window, keeping one week of overlap for context."""
+    return max(1, span - 1) if span < FULL_YEAR_WEEKS else span
 
 
 def _fmt(day: date) -> str:
@@ -79,7 +106,13 @@ def build_heatmap(
     scored: dict[str, list[ScoredWeek]],
     weeks: list[date],
     palette: str = DEFAULT_PALETTE,
+    mark_next_week: bool = True,
 ) -> go.Figure:
+    """Build the calendar heatmap.
+
+    mark_next_week draws the red line at the left edge, which only makes
+    sense when the window starts at the current week.
+    """
     names = [a.name for a in areas]
     custom = []
     for area in areas:
@@ -213,14 +246,155 @@ def build_heatmap(
         paper_bgcolor="#111827",
         font=dict(family="Inter, system-ui, sans-serif", color="#e5e7eb"),
     )
-    fig.add_vline(
-        x=-0.5,
-        line_width=2,
-        line_color="#f43f5e",
-        row=1,
-        col=1,
-    )
+    if mark_next_week:
+        fig.add_vline(
+            x=-0.5,
+            line_width=2,
+            line_color="#f43f5e",
+            row=1,
+            col=1,
+        )
     return fig
+
+
+SOURCE_COLORS = {2.0: "#f59e0b", 1.0: "#38bdf8", 0.0: "#64748b"}
+
+
+def _hex_to_rgb(value: str) -> tuple[int, int, int]:
+    value = value.lstrip("#")
+    r, g, b = (int(value[i : i + 2], 16) for i in (0, 2, 4))
+    return r, g, b
+
+
+def scale_color(value: float, zmin: float = -2, zmax: float = 2, scale=None) -> str:
+    """Color for a temperature index, matching the Plotly colorscale."""
+    scale = scale or YELLOW_GREEN
+    t = (max(zmin, min(zmax, float(value))) - zmin) / (zmax - zmin)
+    for (p0, c0), (p1, c1) in pairwise(scale):
+        if t <= p1:
+            f = 0.0 if p1 == p0 else (t - p0) / (p1 - p0)
+            a, b = _hex_to_rgb(c0), _hex_to_rgb(c1)
+            return "#" + "".join(f"{round(x + (y - x) * f):02x}" for x, y in zip(a, b))
+    return scale[-1][1]
+
+
+def build_mobile_table(
+    areas: list[Area],
+    scored: dict[str, list[ScoredWeek]],
+    weeks: list[date],
+    mark_next_week: bool = True,
+) -> str:
+    """Phone calendar as an HTML table.
+
+    The area-name column stays pinned while the weeks scroll sideways, and the
+    week columns keep a readable width at any range. Tap or hover a cell for
+    the same details as the Plotly tooltip.
+    """
+    n = len(weeks)
+    min_width = 124 + 20 * n if n > 12 else 0
+    parts = [
+        "<style>",
+        (
+            ".cc-wrap{background:#111827;border-radius:10px;padding:10px 6px 8px;"
+            "font-family:Outfit,Inter,system-ui,sans-serif;color:#e5e7eb;margin-bottom:0.5rem}"
+        ),
+        ".cc-title{font-size:14px;font-weight:600;color:#f8fafc;padding:0 4px 6px}",
+        ".cc-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}",
+        (
+            f".cc-table{{border-collapse:separate;border-spacing:0;width:100%;min-width:{min_width}px;"
+            "table-layout:fixed;font-size:11px}"
+        ),
+        ".cc-table th,.cc-table td{padding:0;font-weight:400}",
+        (
+            ".cc-table .cc-name{position:sticky;left:0;z-index:2;background:#111827;width:124px;"
+            "min-width:124px;max-width:124px;text-align:right;padding-right:6px;color:#e5e7eb;"
+            "font-size:11px;line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
+        ),
+        (
+            ".cc-table thead th{color:#e5e7eb;font-size:11px;text-align:left;padding:2px 0 2px 2px;"
+            "white-space:nowrap;overflow:visible}"
+        ),
+        ".cc-table thead th:last-child{overflow:hidden}",
+        ".cc-table thead th.cc-name{z-index:3}",
+        ".cc-table thead tr.cc-dates th{color:#cbd5e1;font-size:10px;text-align:center;padding:0 0 3px;overflow:hidden}",
+        ".cc-cell{height:24px;border-bottom:1.5px solid #111827}",
+        ".cc-start .cc-cell{border-left:2px solid #f43f5e}",
+        ".cc-src{height:9px}",
+        (
+            ".cc-legend{display:flex;align-items:center;gap:6px;justify-content:center;"
+            "font-size:10px;color:#cbd5e1;margin-top:8px}"
+        ),
+        ".cc-bar{height:9px;width:55%;border-radius:99px;background:linear-gradient(90deg,"
+        + ",".join(c for _p, c in YELLOW_GREEN)
+        + ")}",
+        ".cc-keys{display:flex;gap:10px;justify-content:center;font-size:10px;color:#94a3b8;margin-top:4px}",
+        ".cc-dot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:3px}",
+        "</style>",
+        '<div class="cc-wrap">',
+    ]
+    if weeks:
+        end = _fmt(weeks[-1] + timedelta(days=6))
+        parts.append(
+            f'<div class="cc-title">Week of {html.escape(_fmt(weeks[0]))} → {html.escape(end)}</div>'
+        )
+    parts.append('<div class="cc-scroll"><table class="cc-table">')
+    parts.append('<colgroup><col style="width:124px">' + "<col>" * n + "</colgroup>")
+
+    months = dict(_month_changes(weeks))
+    parts.append('<thead><tr><th class="cc-name"></th>')
+    for i in range(n):
+        label = months.get(i)
+        parts.append(f"<th>{'<b>' + html.escape(label) + '</b>' if label else ''}</th>")
+    parts.append('</tr><tr class="cc-dates"><th class="cc-name"></th>')
+    # Day numbers only; the month row above carries the month names.
+    ticks = [str(w.day) for w in weeks]
+    step = 2 if n > 8 else 1
+    for i in range(n):
+        parts.append(f"<th>{html.escape(ticks[i]) if i % step == 0 else ''}</th>")
+    parts.append("</tr></thead><tbody>")
+
+    start_class = ' class="cc-start"' if mark_next_week else ""
+    for area in areas:
+        parts.append(f'<tr><th class="cc-name" title="{html.escape(area.name)}">{html.escape(area.name)}</th>')
+        for cell in scored[area.id]:
+            w = cell.week
+            vs = "colder" if cell.temp_index < 0 else "warmer"
+            miles = f"{area.distance_mi:.0f} mi" if area.distance_mi is not None else ""
+            tip = (
+                f"{area.name} · week of {_fmt(w.week_start)}\n"
+                f"High {w.high_f:.0f}°F  Low {w.low_f:.0f}°F\n"
+                f"Precip {w.precip_in:.2f} in\n"
+                f"{cell.band.title()} · {abs(cell.temp_index):.1f}σ {vs} than {cell.t_opt_f:.0f}°F optimal"
+                + (f"\n{miles}" if miles else "")
+            )
+            color = scale_color(cell.temp_index)
+            parts.append(
+                f'<td{start_class} title="{html.escape(tip)}">'
+                f'<div class="cc-cell" style="background:{color}"></div></td>'
+            )
+            start_class = ""
+        parts.append("</tr>")
+
+    if areas and n:
+        sources = _source_row([scored[a.id] for a in areas])
+        parts.append('<tr><th class="cc-name"></th>')
+        for v in sources:
+            parts.append(
+                f'<td title="Data source"><div class="cc-src" style="background:{SOURCE_COLORS.get(v, "#64748b")}"></div></td>'
+            )
+        parts.append("</tr>")
+    parts.append("</tbody></table></div>")
+    parts.append(
+        '<div class="cc-legend"><span>cold</span><span class="cc-bar"></span><span>hot</span></div>'
+    )
+    parts.append(
+        '<div class="cc-keys">'
+        '<span><span class="cc-dot" style="background:#f59e0b"></span>16-day forecast</span>'
+        '<span><span class="cc-dot" style="background:#38bdf8"></span>seasonal</span>'
+        '<span><span class="cc-dot" style="background:#64748b"></span>climate normal</span>'
+        "</div></div>"
+    )
+    return "".join(parts)
 
 
 def empty_figure(message: str) -> go.Figure:
@@ -246,7 +420,9 @@ def empty_figure(message: str) -> go.Figure:
 
 def source_legend(palette: str = DEFAULT_PALETTE) -> str:
     return (
-        "Blue cold → green right → yellow-green → muted rust hot, centered on that area’s optimal. "
-        "Color is temperature only. "
-        "Bottom strip: amber = 16-day forecast, sky = seasonal, gray = climate normal."
-    )
+        (
+            "Blue cold → green right → yellow-green → muted rust hot, centered on that area’s optimal. "
+            "Color is temperature only. "
+            "Bottom strip: amber = 16-day forecast, sky = seasonal, gray = climate normal."
+            )
+        )
