@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import re
 from datetime import date
 
 import requests
@@ -28,14 +29,19 @@ from src.areas import (
     unique_id,
     upsert_user_area,
 )
-from src.calendar import DEFAULT_PALETTE, build_heatmap, source_legend
+from src.calendar import (
+    DEFAULT_PALETTE,
+    build_heatmap,
+    build_mobile_table,
+    source_legend,
+)
 from src.coverage import assess_coverage, weather_answer
 from src.locate import city_from_ip
 from src.lookup import FEATURED_AREAS, match_area
 from src.pin_map import render_pin_map
 from src.place_field import place_field
+from src.scoring import next_week_abs_index, optimal_plus_distance, score_weeks
 from src.suggestions import clean_saved, place_kind_for_query
-from src.scoring import next_week_abs_index, optimal_plus_distance, score_weeks, season_curve_key
 from src.weather import clear_area_weather, load_weekly_for_areas, week_starts
 
 st.set_page_config(
@@ -45,11 +51,13 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-SORT_OPTIONS = ["Closest", "Trip", "Season curve", "Near", "A–Z"]
+SORT_OPTIONS = ["Temperature", "Trip", "Near", "A–Z"]
+DEFAULT_SORT = "Temperature"
 SORT_HELP = (
-    "Closest ranks by next week only. "
-    "Trip uses next week, plus 0.5σ of penalty at the max-distance slider. "
-    "Season curve lines up each area’s green band so cold and hot form pockets."
+    "Temperature ranks areas by how close next week’s temperature is to each area’s ideal. "
+    "Trip uses next week’s temperature, plus 0.5σ of penalty at the max-distance slider. "
+    "Near orders areas by drive distance, closest first. "
+    "A–Z orders areas alphabetically."
 )
 CATALOG_LABELS = {
     "Built-in list plus mine": "merged",
@@ -188,6 +196,12 @@ APP_CSS = """
     display: inline-block; width: 0.55rem; height: 0.55rem;
     border-radius: 99px; margin-right: 0.3rem; transform: translateY(1px);
   }
+  /* Phones: less padding around the page and a smaller title, so the
+     calendar starts higher on the screen. */
+  @media (max-width: 640px) {
+    .block-container { padding: 0.75rem 0.6rem 2rem; }
+    h1 { font-size: 1.7rem; line-height: 1.15; padding: 0.25rem 0; }
+  }
 </style>
 """
 
@@ -230,7 +244,7 @@ def _open_area(area_id: str) -> None:
     st.session_state.focus_area_id = area.id
     st.session_state.home_query = area.name
     st.session_state.home_override = (area.lat, area.lon, area.name)
-    st.session_state.sort_by = "Season curve"
+    st.session_state.sort_by = DEFAULT_SORT
     st.session_state.welcome_error = ""
     st.session_state.view = "app"
     region = (area.region or "").strip()
@@ -250,7 +264,7 @@ def _open_place(query: str, lat: float, lon: float, label: str, *, kind: str = "
     st.session_state.focus_area_id = None
     st.session_state.home_query = label
     st.session_state.home_override = (lat, lon, label)
-    st.session_state.sort_by = "Near"
+    st.session_state.sort_by = DEFAULT_SORT
     st.session_state.welcome_error = ""
     st.session_state.view = "app"
     if kind == "zip":
@@ -267,7 +281,7 @@ def _open_place(query: str, lat: float, lon: float, label: str, *, kind: str = "
 def _browse_new_mexico() -> None:
     st.session_state.focus_area_id = None
     _open_place("Albuquerque, NM", ALBUQUERQUE[0], ALBUQUERQUE[1], "Albuquerque, New Mexico")
-    st.session_state.sort_by = "Season curve"
+    st.session_state.sort_by = DEFAULT_SORT
 
 
 def _go(query: str) -> None:
@@ -1002,12 +1016,23 @@ def _render_add_prompt(coverage, lat: float, lon: float) -> None:
         st.info(f"{coverage.headline} {coverage.detail}")
 
 
+_MOBILE_UA = re.compile(r"Mobi|iPhone|iPod", re.IGNORECASE)
+
+
+def is_mobile_client() -> bool:
+    """True when the browser looks like a phone, from the User-Agent header."""
+    headers = getattr(st.context, "headers", None)
+    user_agent = (headers.get("User-Agent", "") if headers else "") or ""
+    return bool(_MOBILE_UA.search(user_agent))
+
+
 def render_app(catalog, warnings: list[str]) -> None:
     st.markdown(APP_CSS, unsafe_allow_html=True)
     for warning in warnings:
         st.warning(warning)
-    if "sort_by" not in st.session_state:
-        st.session_state.sort_by = "Season curve"
+    if st.session_state.get("sort_by") not in SORT_OPTIONS:
+        # Also resets sessions that still hold a removed option such as "Closest".
+        st.session_state.sort_by = DEFAULT_SORT
 
     home_query = str(st.session_state.get("home_query") or DEFAULT_HOME)
     lat, lon, home_label = _resolve_home(home_query)
@@ -1094,7 +1119,7 @@ def render_app(catalog, warnings: list[str]) -> None:
     st.caption(
         f"From **{home_label}** · {len(nearby)} "
         f"{'area' if len(nearby) == 1 else 'areas'} within {max_distance} mi · "
-        f"{type_label} · 52 weeks starting this week"
+        f"{type_label} · week columns start this week"
     )
     st.slider(
         "Max distance (miles)",
@@ -1117,7 +1142,8 @@ def render_app(catalog, warnings: list[str]) -> None:
         required=True,
         help=SORT_HELP,
     )
-    sort_by = sort_by or "Closest"
+    if sort_by not in SORT_OPTIONS:
+        sort_by = DEFAULT_SORT
 
     with st.spinner("Loading weather (forecast + climate normals)…"):
         weeks, climates, series = cached_weather(tuple(area.id for area in areas), catalog_stamp())
@@ -1127,7 +1153,7 @@ def render_app(catalog, warnings: list[str]) -> None:
         for area in areas
     }
 
-    if sort_by == "Closest":
+    if sort_by == "Temperature":
         areas = sorted(areas, key=lambda area: (next_week_abs_index(scored[area.id]), area.name))
     elif sort_by == "Trip":
         areas = sorted(
@@ -1142,11 +1168,6 @@ def render_app(catalog, warnings: list[str]) -> None:
                 area.name,
             ),
         )
-    elif sort_by == "Season curve":
-        areas = sorted(
-            areas,
-            key=lambda area: (-season_curve_key(scored[area.id]), area.name),
-        )
     elif sort_by == "Near":
         areas = sorted(areas, key=lambda area: (area.distance_mi or 1e9, area.name))
     else:
@@ -1160,7 +1181,7 @@ def render_app(catalog, warnings: list[str]) -> None:
             week = scored[focus.id][0]
             st.subheader(weather_answer(focus.name, week.week.high_f, week.band))
 
-    if sort_by in {"Closest", "Trip", "Near"}:
+    if sort_by in {"Temperature", "Trip", "Near"}:
         if sort_by == "Trip":
             pick_label = "Best next week, drive included"
         elif sort_by == "Near":
@@ -1169,11 +1190,31 @@ def render_app(catalog, warnings: list[str]) -> None:
             pick_label = "Best next week"
         _render_picks(areas, scored, pick_label)
 
-    st.plotly_chart(
-        build_heatmap(areas, scored, weeks, palette=DEFAULT_PALETTE),
-        width="stretch",
-    )
-    st.markdown(source_legend())
+    mobile = is_mobile_client()
+    if mobile:
+        # Phones get an HTML table: weeks across in landscape, and weeks down
+        # the rows with areas across in portrait (switched by CSS orientation).
+        st.html(
+            build_mobile_table(
+                areas,
+                scored,
+                weeks,
+                mark_next_week=True,
+            ),
+        )
+    else:
+        st.plotly_chart(
+            build_heatmap(
+                areas,
+                scored,
+                weeks,
+                palette=DEFAULT_PALETTE,
+                mark_next_week=True,
+            ),
+            width="stretch",
+        )
+    if not mobile:
+        st.markdown(source_legend())
 
     with st.expander("Area details"):
         rows = []
