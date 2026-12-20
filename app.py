@@ -7,6 +7,7 @@ import requests
 import streamlit as st
 
 from src.areas import (
+    ALBUQUERQUE,
     CLIMBING_TYPES,
     DEFAULT_HOME,
     MONTH_NAMES,
@@ -27,7 +28,10 @@ from src.areas import (
     unique_id,
     upsert_user_area,
 )
-from src.calendar import DEFAULT_PALETTE, build_heatmap, empty_figure, source_legend
+from src.calendar import DEFAULT_PALETTE, build_heatmap, source_legend
+from src.coverage import assess_coverage, weather_answer
+from src.lookup import FEATURED_AREAS, match_area
+from src.pin_map import render_pin_map
 from src.scoring import next_week_abs_index, optimal_plus_distance, score_weeks, season_curve_key
 from src.weather import clear_area_weather, load_weekly_for_areas, week_starts
 
@@ -70,20 +74,6 @@ SEASON_PRESETS = {
     "Winter": [11, 12, 1, 2, 3],
     "All year": list(range(1, 13)),
 }
-EXAMPLES = {
-    "Albuquerque": "Albuquerque, NM",
-    "Santa Fe": "Santa Fe, NM",
-    "Boulder": "Boulder, CO",
-    "87102": "87102",
-}
-SPOTLIGHT_IDS = (
-    "sandia-mountains",
-    "hueco-tanks",
-    "indian-creek",
-    "red-rocks",
-    "yosemite-valley",
-    "smith-rock",
-)
 BAND_COLOR = {
     "cold": "#60a5fa",
     "cool": "#7dd3fc",
@@ -161,17 +151,11 @@ WELCOME_CSS = """
     border-radius: 12px; padding: 0.6rem 0.8rem; margin: 0.15rem 0 0.7rem;
   }
   .coverage { color: #94a3b8; font-size: 0.92rem; margin-top: 1.4rem; }
-  .st-key-go_where button, .st-key-go_calendar button {
+  .st-key-show_weather button {
     min-height: 3rem; border-radius: 12px; font-weight: 600;
-  }
-  .st-key-go_where button {
     background: #86efac; color: #052e16; border: 1px solid #86efac;
   }
-  .st-key-go_where button:hover { background: #bbf7d0; color: #052e16; border-color: #bbf7d0; }
-  .st-key-go_calendar button {
-    background: #1e293b; color: #f8fafc; border: 1px solid rgba(248, 250, 252, 0.22);
-  }
-  .st-key-go_calendar button:hover { border-color: #f8fafc; color: #f8fafc; }
+  .st-key-show_weather button:hover { background: #bbf7d0; color: #052e16; border-color: #bbf7d0; }
   .st-key-welcome_query input { font-size: 1.05rem; }
   div[data-testid="stForm"] { border: none; padding: 0; }
 </style>
@@ -215,27 +199,123 @@ APP_CSS = """
 def _init_state() -> None:
     cfg, _warnings = read_user_config()
     st.session_state.setdefault("view", "welcome")
-    st.session_state.setdefault("intent", "calendar")
     st.session_state.setdefault("home_query", cfg.get("home") or DEFAULT_HOME)
     st.session_state.setdefault("welcome_query", "")
     st.session_state.setdefault("welcome_error", "")
+    st.session_state.setdefault("focus_area_id", None)
+    st.session_state.setdefault("home_override", None)
+    st.session_state.setdefault("max_distance", 400)
 
 
-def _apply_example() -> None:
-    pick = st.session_state.get("welcome_example")
-    if pick in EXAMPLES:
-        st.session_state.welcome_query = EXAMPLES[pick]
-        st.session_state.welcome_error = ""
+def _area_by_id(area_id: str | None):
+    if not area_id:
+        return None
+    catalog, _warnings = load_catalog()
+    return next((area for area in catalog if area.id == area_id), None)
+
+
+def _open_area(area_id: str) -> None:
+    area = _area_by_id(area_id)
+    if area is None:
+        return
+    st.session_state.focus_area_id = area.id
+    st.session_state.home_query = area.name
+    st.session_state.home_override = (area.lat, area.lon, area.name)
+    st.session_state.sort_by = "Season curve"
+    st.session_state.welcome_error = ""
+    st.session_state.view = "app"
+    set_home(area.region or area.name)
+
+
+def _open_place(query: str, lat: float, lon: float, label: str) -> None:
+    st.session_state.focus_area_id = None
+    st.session_state.home_query = label
+    st.session_state.home_override = (lat, lon, label)
+    st.session_state.sort_by = "Near"
+    st.session_state.welcome_error = ""
+    st.session_state.view = "app"
+    set_home(label or query)
 
 
 def _browse_new_mexico() -> None:
     st.session_state.welcome_query = "Albuquerque, NM"
-    st.session_state.home_query = "Albuquerque, NM"
-    set_home("Albuquerque, NM")
-    st.session_state.intent = "calendar"
+    st.session_state.focus_area_id = None
+    _open_place("Albuquerque, NM", ALBUQUERQUE[0], ALBUQUERQUE[1], "Albuquerque, New Mexico")
     st.session_state.sort_by = "Season curve"
-    st.session_state.welcome_error = ""
-    st.session_state.view = "app"
+
+
+def _go(query: str) -> None:
+    query = " ".join(query.strip().split())
+    if not query:
+        st.session_state.welcome_error = "Enter a crag, a city, or a ZIP code."
+        return
+    catalog, _warnings = load_catalog()
+    area = match_area(catalog, query)
+    if area is not None:
+        _open_area(area.id)
+        st.rerun()
+    with st.spinner("Finding that place…"):
+        place = resolve_place(query)
+    if place.status == "offline":
+        st.session_state.welcome_error = (
+            "Place search is offline. Try again in a minute, or browse the New Mexico calendar."
+        )
+        return
+    if place.status != "found" or place.lat is None or place.lon is None:
+        st.session_state.welcome_error = (
+            f'No crag or place matched "{query}". Try a crag name, a city, or a 5-digit ZIP.'
+        )
+        return
+    _open_place(query, place.lat, place.lon, place.label or query)
+    st.rerun()
+
+
+def _featured_chosen() -> None:
+    label = st.session_state.get("featured_chip")
+    mapping = {name: area_id for area_id, name in FEATURED_AREAS}
+    area_id = mapping.get(label or "")
+    if area_id:
+        _open_area(area_id)
+
+
+def _map_home() -> tuple[float, float]:
+    override = st.session_state.get("home_override")
+    query = str(st.session_state.get("home_query") or "")
+    if isinstance(override, (tuple, list)) and len(override) >= 2 and (
+        len(override) < 3 or override[2] == query or not query
+    ):
+        return float(override[0]), float(override[1])
+    lat, lon, _label = cached_geocode(query or DEFAULT_HOME)
+    return float(lat), float(lon)
+
+
+def _resolve_home(query: str) -> tuple[float, float, str]:
+    override = st.session_state.get("home_override")
+    if (
+        isinstance(override, (tuple, list))
+        and len(override) == 3
+        and override[2] == query
+    ):
+        return float(override[0]), float(override[1]), str(override[2])
+    if override:
+        st.session_state.home_override = None
+        st.session_state.focus_area_id = None
+    return cached_geocode(query)
+
+
+def _short_place(label: str) -> str:
+    cleaned = label.split("(")[0].strip()
+    short = cleaned.split(",")[0].strip()
+    return short or cleaned or "here"
+
+
+def _with_focus(areas, focus, pool):
+    if focus is None or any(area.id == focus.id for area in areas):
+        return list(areas)
+    match = next((area for area in pool if area.id == focus.id), None)
+    if match is None:
+        return list(areas)
+    return [match, *areas]
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -252,32 +332,6 @@ def cached_weather(area_ids: tuple[str, ...], catalog_stamp: float):
     weeks = week_starts()
     climates, series = load_weekly_for_areas(areas, weeks)
     return weeks, climates, series
-
-
-def _enter(intent: str) -> None:
-    query = st.session_state.get("welcome_query", "").strip()
-    if not query:
-        st.session_state.welcome_error = "Enter a city, street address, or ZIP code."
-        return
-    with st.spinner("Finding that place…"):
-        place = resolve_place(query)
-    if place.status == "offline":
-        st.session_state.welcome_error = (
-            "Place search is offline. Try again in a minute, or browse the New Mexico calendar."
-        )
-        return
-    if place.status != "found":
-        st.session_state.welcome_error = (
-            f'No place matched "{query}". Try a city, a full street address, or a 5-digit ZIP.'
-        )
-        return
-    st.session_state.welcome_error = ""
-    st.session_state.home_query = query
-    set_home(query)
-    st.session_state.intent = intent
-    st.session_state.sort_by = "Trip" if intent == "where" else "Season curve"
-    st.session_state.view = "app"
-    st.rerun()
 
 
 def _init_widget(key: str, value) -> None:
@@ -372,7 +426,7 @@ def _remove_area(index: int) -> None:
 
 
 @st.dialog("Climbing areas", width="large", on_dismiss="rerun")
-def areas_dialog() -> None:
+def areas_dialog(home_lat: float = ALBUQUERQUE[0], home_lon: float = ALBUQUERQUE[1]) -> None:
     cfg, warnings = read_user_config()
     for warning in warnings:
         st.warning(warning)
@@ -381,15 +435,11 @@ def areas_dialog() -> None:
         return
 
     st.markdown(
-        "The built-in list is the southern Rockies. For another region, set your home, "
-        "then add the crags you climb. Search for the place, mark the in-season months, "
-        "and choose how the temperature should feel. Green weeks are daytime highs near "
-        "the usual high in those months."
+        "Search for a place or click the map to drop a pin. "
+        "Name the crag and mark the months when it is in season. "
+        "Green weeks are daytime highs near the usual high in those months."
     )
-    st.caption(
-        f"Distances use Home: **{cfg.get('home') or DEFAULT_HOME}**. "
-        "Edits go to `data/user_config.json`. Field notes are in `data/user_config.example.json`."
-    )
+    st.caption(f"Distances use **{cfg.get('home') or DEFAULT_HOME}**. Saved on this computer.")
 
     builtin = load_builtin_areas()
     names = {area.id: area.name for area in builtin}
@@ -403,21 +453,6 @@ def areas_dialog() -> None:
         "hidden_area_ids",
         [area_id for area_id in cfg.get("hidden_ids") or [] if area_id in names],
     )
-    st.radio(
-        "Which areas to show",
-        catalog_labels,
-        key="catalog_choice",
-        on_change=_save_list_settings,
-        help="Only areas I add hides the built-in list. Use that outside the southern Rockies.",
-    )
-    if st.session_state.catalog_choice == catalog_labels[0]:
-        st.multiselect(
-            "Hide built-in areas",
-            options=list(names),
-            format_func=lambda area_id: names.get(area_id, area_id),
-            key="hidden_area_ids",
-            on_change=_save_list_settings,
-        )
 
     rows = list(cfg.get("areas") or [])
     if rows:
@@ -523,6 +558,28 @@ def areas_dialog() -> None:
             st.session_state[f"{prefix}_state"] = hit["state"]
             st.session_state[f"{prefix}_pinned"] = True
 
+    pinned_now = bool(st.session_state.get(f"{prefix}_pinned"))
+    pin_lat = float(st.session_state.get(f"{prefix}_lat") or 0)
+    pin_lon = float(st.session_state.get(f"{prefix}_lon") or 0)
+    has_pin = pinned_now and not (pin_lat == 0.0 and pin_lon == 0.0)
+    st.caption("Click the map to drop a pin. Pan across the US, or search for a place above.")
+    if has_pin:
+        clicked = render_pin_map(pin_lat, pin_lon, zoom=8, key=f"map_{prefix}_pin")
+    else:
+        clicked = render_pin_map(
+            None,
+            None,
+            center_lat=float(home_lat),
+            center_lon=float(home_lon),
+            zoom=5,
+            key=f"map_{prefix}_pick",
+        )
+    if clicked:
+        st.session_state[f"{prefix}_lat"] = clicked[0]
+        st.session_state[f"{prefix}_lon"] = clicked[1]
+        st.session_state[f"{prefix}_pinned"] = True
+        st.rerun(scope="fragment")
+
     st.text_input("Name", key=f"{prefix}_name")
     st.pills("Climbing type", CLIMBING_TYPES, selection_mode="multi", key=f"{prefix}_types")
     preset_cols = st.columns(len(SEASON_PRESETS))
@@ -588,6 +645,23 @@ def areas_dialog() -> None:
         )
         st.text_input("Region", key=f"{prefix}_region")
 
+    with st.expander("Manage list"):
+        st.radio(
+            "Which areas to show",
+            catalog_labels,
+            key="catalog_choice",
+            on_change=_save_list_settings,
+            help="Only areas I add hides the built-in list. Use that outside the southern Rockies.",
+        )
+        if st.session_state.catalog_choice == catalog_labels[0]:
+            st.multiselect(
+                "Hide built-in areas",
+                options=list(names),
+                format_func=lambda area_id: names.get(area_id, area_id),
+                key="hidden_area_ids",
+                on_change=_save_list_settings,
+            )
+
     if not st.button("Save area", type="primary", key="save_area"):
         return
     name = str(st.session_state.get(f"{prefix}_name") or "").strip()
@@ -605,7 +679,7 @@ def areas_dialog() -> None:
     if not month_numbers:
         errors.append("Mark at least one in-season month. Shoulder is the usual rock season.")
     if not pinned and lat == 0 and lon == 0:
-        errors.append("Search for the place and choose Use this place, or enter a pin.")
+        errors.append("Search for the place, click the map, or enter a pin.")
     for message in errors:
         st.error(message)
     if errors:
@@ -649,13 +723,13 @@ def areas_dialog() -> None:
     st.rerun()
 
 
-def _hero(area_count: int, scope: str) -> None:
+def _hero() -> None:
     st.markdown(
-        f"""
+        """
         <div class="hero">
-          <div class="eyebrow">{html.escape(scope)} · {area_count} crags · 52 weeks</div>
-          <h1>Climbing<br><em>Weather</em><br>Calendar</h1>
-          <p class="lede">See when the rock is right. Enter a city, address, or ZIP, then ask where to climb, or open the year for your area.</p>
+          <div class="eyebrow">Climbing weather · Western US</div>
+          <h1>When is the<br><em>rock</em><br>right?</h1>
+          <p class="lede">Green weeks are in the pocket. Blue is cold. Rust is hot. Search a crag or a city to see the year.</p>
           <div class="scale" aria-hidden="true">
             <span style="background:#1e4a8c"></span>
             <span style="background:#2f74c4"></span>
@@ -673,73 +747,29 @@ def _hero(area_count: int, scope: str) -> None:
 
 
 def render_welcome(catalog, warnings: list[str]) -> None:
+    del catalog
     st.markdown(WELCOME_CSS, unsafe_allow_html=True)
     for warning in warnings:
         st.warning(warning)
-    cfg, _config_warnings = read_user_config()
-    added = len(cfg.get("areas") or [])
-    if cfg.get("catalog") == "mine":
-        scope = "Your climbing areas"
-    elif added:
-        scope = "Western climbing areas, plus yours"
-    else:
-        scope = "Western climbing areas"
-    by_id = {area.id: area.name for area in catalog}
-    if cfg.get("catalog") == "mine":
-        spotlight = " · ".join(area.name for area in catalog[:6]) or "No areas yet. Add the crags you climb."
-    else:
-        spotlight = " · ".join(by_id[i] for i in SPOTLIGHT_IDS if i in by_id)
-    _hero(len(catalog), scope)
+    _hero()
 
     with st.form("start", clear_on_submit=False, border=False):
         st.text_input(
-            "Start from",
+            "Crag, city, or ZIP",
             key="welcome_query",
-            placeholder="City, address, or ZIP",
-            help="City, street address, or US ZIP code.",
+            placeholder="Red Rocks, Las Vegas, or 87102",
+            help="A climbing area, a city, a street address, or a US ZIP code.",
         )
         error_slot = st.empty()
-        where_col, year_col = st.columns(2, gap="large")
-        with where_col:
-            st.markdown(
-                """
-                <div class="choice where">
-                  <div class="kicker">This week</div>
-                  <h2>Where should I climb?</h2>
-                  <p>Next week's weather, with a penalty for the longer drive. Better days nearby rise first.</p>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            where = st.form_submit_button(
-                "Where should I climb?",
-                type="primary",
-                icon=":material/hiking:",
-                key="go_where",
-                width="stretch",
-            )
-        with year_col:
-            st.markdown(
-                """
-                <div class="choice year">
-                  <div class="kicker">Your area</div>
-                  <h2>Calendar for your area</h2>
-                  <p>A year of color for every crag in range. Green is in the pocket. Blue is cold. Rust is hot.</p>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            calendar = st.form_submit_button(
-                "Open the calendar",
-                type="secondary",
-                icon=":material/calendar_month:",
-                key="go_calendar",
-                width="stretch",
-            )
-        if where:
-            _enter("where")
-        elif calendar:
-            _enter("calendar")
+        show = st.form_submit_button(
+            "Show the weather",
+            type="primary",
+            icon=":material/partly_cloudy_day:",
+            key="show_weather",
+            width="stretch",
+        )
+        if show:
+            _go(str(st.session_state.get("welcome_query") or ""))
         if st.session_state.welcome_error:
             error_slot.markdown(
                 f'<div class="form-error">{html.escape(st.session_state.welcome_error)}</div>',
@@ -747,24 +777,23 @@ def render_welcome(catalog, warnings: list[str]) -> None:
             )
 
     st.pills(
-        "Try a start",
-        list(EXAMPLES),
+        "Or start from a crag",
+        [label for _area_id, label in FEATURED_AREAS],
         selection_mode="single",
-        key="welcome_example",
-        on_change=_apply_example,
+        key="featured_chip",
+        on_change=_featured_chosen,
     )
-    st.button(
-        "Browse the New Mexico calendar",
-        type="tertiary",
-        key="browse_nm",
-        on_click=_browse_new_mexico,
-    )
-    if st.button("Add a climbing area", type="tertiary", key="welcome_areas"):
-        areas_dialog()
-    st.markdown(
-        f'<p class="coverage">{html.escape(spotlight)}</p>',
-        unsafe_allow_html=True,
-    )
+    with st.container(horizontal=True):
+        st.button(
+            "Browse the New Mexico calendar",
+            type="tertiary",
+            key="browse_nm",
+            on_click=_browse_new_mexico,
+        )
+        add_area = st.button("Add a climbing area", type="tertiary", key="welcome_areas")
+    if add_area:
+        home_lat, home_lon = _map_home()
+        areas_dialog(home_lat, home_lon)
 
 
 def _week_label(day: date) -> str:
@@ -805,68 +834,150 @@ def _render_picks(areas, scored, label: str) -> None:
         )
 
 
+def _render_add_prompt(coverage, lat: float, lon: float) -> None:
+    if coverage.prompt_add == "loud":
+        with st.container(border=True):
+            st.subheader(coverage.headline)
+            st.write(coverage.detail)
+            if st.button(
+                "Add a climbing area",
+                type="primary",
+                icon=":material/add_location:",
+                key="add_loud",
+            ):
+                areas_dialog(lat, lon)
+        return
+    if coverage.prompt_add == "banner":
+        with st.container(border=True):
+            st.markdown(f"**{coverage.headline}** {coverage.detail}")
+            if st.button(
+                "Add a climbing area",
+                icon=":material/add_location:",
+                key="add_banner",
+            ):
+                areas_dialog(lat, lon)
+        return
+    if coverage.headline:
+        st.info(f"{coverage.headline} {coverage.detail}")
+
+
 def render_app(catalog, warnings: list[str]) -> None:
     st.markdown(APP_CSS, unsafe_allow_html=True)
     for warning in warnings:
         st.warning(warning)
-    intent = st.session_state.get("intent", "calendar")
     if "sort_by" not in st.session_state:
-        st.session_state.sort_by = "Trip" if intent == "where" else "Season curve"
+        st.session_state.sort_by = "Season curve"
 
-    title_col, place_col, areas_col, filter_col = st.columns(
-        [4.6, 1.35, 1, 1], vertical_alignment="bottom"
+    home_query = str(st.session_state.get("home_query") or DEFAULT_HOME)
+    lat, lon, home_label = _resolve_home(home_query)
+    focus_id = st.session_state.get("focus_area_id")
+    focus = next((area for area in catalog if area.id == focus_id), None) if focus_id else None
+    place_name = focus.name if focus else _short_place(home_label)
+
+    title_col, find_col, areas_col, filter_col = st.columns(
+        [3.3, 2.2, 1.15, 1], vertical_alignment="bottom"
     )
     with title_col:
-        st.title("Where should I climb?" if intent == "where" else "Climbing Weather Calendar")
-    with place_col:
-        if st.button("Change place", type="tertiary", key="change_place"):
-            st.session_state.welcome_query = st.session_state.get("home_query", "")
-            st.session_state.welcome_example = None
-            st.session_state.welcome_error = ""
-            st.session_state.view = "welcome"
-            st.rerun()
+        if focus:
+            st.caption("Climbing weather")
+            st.title(focus.name)
+        else:
+            st.title(f"Climbing weather near {place_name}")
+    with find_col:
+        with st.form("find_crag", border=False):
+            st.text_input(
+                "Find a crag or city",
+                key="app_query",
+                placeholder="Red Rocks or Las Vegas",
+                label_visibility="collapsed",
+            )
+            find = st.form_submit_button("Show", icon=":material/search:", width="stretch")
+        if find:
+            _go(str(st.session_state.get("app_query") or ""))
+    add_clicked = False
     with areas_col:
-        if st.button("Areas", icon=":material/add_location:", key="open_areas", width="stretch"):
-            areas_dialog()
+        add_clicked = st.button(
+            "Add area",
+            icon=":material/add_location:",
+            key="open_areas",
+            width="stretch",
+        )
     with filter_col:
         with st.popover("Filters", icon=":material/tune:", width="stretch"):
             home_query = st.text_input(
                 "Home",
                 key="home_query",
-                help="City, street address, or US ZIP code.",
+                help="Crag, city, street address, or US ZIP code.",
             )
             set_home(home_query)
-            max_distance = st.slider("Max distance (miles)", 50, 1500, 400, 25)
             types = st.pills(
                 "Climbing type",
                 CLIMBING_TYPES,
                 selection_mode="multi",
                 default=["sport", "trad", "boulder"],
+                key="type_filter",
             )
-            search = st.text_input("Search areas")
+            search = st.text_input("Search areas", key="area_search")
+    with title_col:
+        if st.button("Change place", type="tertiary", key="change_place"):
+            st.session_state.welcome_query = st.session_state.get("home_query", "")
+            st.session_state.welcome_error = ""
+            st.session_state.view = "welcome"
+            st.rerun()
 
+    if st.session_state.get("welcome_error"):
+        st.error(st.session_state.welcome_error)
+
+    if add_clicked:
+        areas_dialog(lat, lon)
+    if st.session_state.get("home_override") is None:
+        if str(home_label).endswith("(fallback)"):
+            st.warning(f'No place matched "{home_query}". Showing Albuquerque instead.')
+        elif str(home_label).endswith("(offline)"):
+            st.warning("Place search is offline. Showing Albuquerque until it responds.")
+
+    distanced = attach_distances(catalog, lat, lon)
+    max_distance = int(st.session_state.get("max_distance") or 400)
     types = list(types or [])
-    lat, lon, home_label = cached_geocode(home_query)
-    if home_label.endswith("(fallback)"):
-        st.warning(f'No place matched "{home_query}". Showing Albuquerque instead.')
-    elif home_label.endswith("(offline)"):
-        st.warning("Place search is offline. Showing Albuquerque until it responds.")
-
-    areas = attach_distances(catalog, lat, lon)
-    areas = filter_areas(
-        areas,
-        types=types,
-        max_distance_mi=float(max_distance),
-        search=search,
+    search = str(search or "")
+    nearby = [
+        area
+        for area in distanced
+        if area.distance_mi is not None and area.distance_mi <= max_distance
+    ]
+    visible = filter_areas(nearby, types=types, search=search)
+    visible = _with_focus(visible, focus, distanced)
+    distances = [area.distance_mi for area in distanced if area.distance_mi is not None]
+    nearest = min(distances) if distances else None
+    place = place_name
+    coverage = assess_coverage(
+        len(nearby),
+        len(visible),
+        nearest,
+        place=place,
+        max_distance=max_distance,
     )
 
-    n = len(areas)
     type_label = ", ".join(types) if types else "all types"
     st.caption(
-        f"From **{home_label}** · {n} {'area' if n == 1 else 'areas'} within {max_distance} mi · "
+        f"From **{home_label}** · {len(nearby)} "
+        f"{'area' if len(nearby) == 1 else 'areas'} within {max_distance} mi · "
         f"{type_label} · 52 weeks starting this week"
     )
+    st.slider(
+        "Max distance (miles)",
+        min_value=50,
+        max_value=1500,
+        step=25,
+        key="max_distance",
+        help="Areas farther than this stay off the calendar.",
+    )
+    _render_add_prompt(coverage, lat, lon)
 
+    if not coverage.show_chart:
+        return
+
+    areas = visible
     sort_by = st.segmented_control(
         "Sort",
         SORT_OPTIONS,
@@ -876,17 +987,8 @@ def render_app(catalog, warnings: list[str]) -> None:
     )
     sort_by = sort_by or "Closest"
 
-    if not areas:
-        st.plotly_chart(
-            empty_figure(
-                "No areas match these filters. Raise the distance, change the climbing type, or add a crag with Areas.",
-            ),
-            width="stretch",
-        )
-        return
-
     with st.spinner("Loading weather (forecast + climate normals)…"):
-        weeks, climates, series = cached_weather(tuple(a.id for a in areas), catalog_stamp())
+        weeks, climates, series = cached_weather(tuple(area.id for area in areas), catalog_stamp())
 
     scored = {
         area.id: score_weeks(area, climates[area.id], series[area.id])
@@ -894,33 +996,46 @@ def render_app(catalog, warnings: list[str]) -> None:
     }
 
     if sort_by == "Closest":
-        areas = sorted(areas, key=lambda a: (next_week_abs_index(scored[a.id]), a.name))
+        areas = sorted(areas, key=lambda area: (next_week_abs_index(scored[area.id]), area.name))
     elif sort_by == "Trip":
         areas = sorted(
             areas,
-            key=lambda a: (
+            key=lambda area: (
                 optimal_plus_distance(
-                    next_week_abs_index(scored[a.id]),
-                    a.distance_mi,
+                    next_week_abs_index(scored[area.id]),
+                    area.distance_mi,
                     ref_miles=float(max_distance),
                     distance_weight_sigma=0.5,
                 ),
-                a.name,
+                area.name,
             ),
         )
     elif sort_by == "Season curve":
         areas = sorted(
             areas,
-            key=lambda a: (-season_curve_key(scored[a.id]), a.name),
+            key=lambda area: (-season_curve_key(scored[area.id]), area.name),
         )
     elif sort_by == "Near":
-        areas = sorted(areas, key=lambda a: (a.distance_mi or 1e9, a.name))
+        areas = sorted(areas, key=lambda area: (area.distance_mi or 1e9, area.name))
     else:
-        areas = sorted(areas, key=lambda a: a.name)
+        areas = sorted(areas, key=lambda area: area.name)
 
-    if intent == "where" and sort_by in {"Closest", "Trip"}:
-        label = "Best next week, drive included" if sort_by == "Trip" else "Best next week"
-        _render_picks(areas, scored, label)
+    if focus is not None:
+        areas = [area for area in areas if area.id == focus.id] + [
+            area for area in areas if area.id != focus.id
+        ]
+        if focus.id in scored:
+            week = scored[focus.id][0]
+            st.subheader(weather_answer(focus.name, week.week.high_f, week.band))
+
+    if sort_by in {"Closest", "Trip", "Near"}:
+        if sort_by == "Trip":
+            pick_label = "Best next week, drive included"
+        elif sort_by == "Near":
+            pick_label = "Closest areas"
+        else:
+            pick_label = "Best next week"
+        _render_picks(areas, scored, pick_label)
 
     st.plotly_chart(
         build_heatmap(areas, scored, weeks, palette=DEFAULT_PALETTE),
