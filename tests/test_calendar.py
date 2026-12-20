@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import unittest
 from datetime import date, timedelta
 
@@ -9,6 +10,7 @@ from src.calendar import (
     RANGE_PRESETS,
     YELLOW_GREEN,
     build_heatmap,
+    build_mobile_portrait_table,
     build_mobile_table,
     clamp_offset,
     page_step,
@@ -137,6 +139,66 @@ class HeatmapWindowTests(unittest.TestCase):
             len(build_heatmap([area], scored, weeks, mark_next_week=False).layout.shapes),
             0,
         )
+
+
+class MobilePortraitTableTests(unittest.TestCase):
+    def setUp(self):
+        monday = date(2026, 12, 14)
+        self.weeks = [monday + timedelta(weeks=i) for i in range(12)]
+        self.areas = [_area("Test <Crag>"), _area("Second Crag")]
+        self.areas[1].id = "second"
+        self.scored = {a.id: _scored(self.weeks) for a in self.areas}
+
+    def test_weeks_are_rows_and_areas_are_columns(self):
+        out = build_mobile_portrait_table(self.areas, self.scored, self.weeks)
+        self.assertEqual(out.count('<th class="cc-pweek">'), 13)  # header corner + one per week
+        self.assertEqual(out.count('class="cc-pcell"'), 12 * 2)
+        self.assertIn("Dec 14", out)
+        self.assertIn("Dec 21", out)
+        # Two area columns, each at least 56px wide, plus the 70px week column.
+        self.assertIn(f"min-width:{70 + 56 * 2}px", out)
+        header = out.split("<thead>")[1].split("</thead>")[0]
+        self.assertIn("Second Crag", header)
+
+    def test_names_are_escaped_and_cells_keep_details(self):
+        out = build_mobile_portrait_table(self.areas, self.scored, self.weeks)
+        self.assertIn("Test &lt;Crag&gt;", out)
+        self.assertNotIn("Test <Crag>", out)
+        self.assertIn("High 50°F", out)
+        self.assertIn("week of Dec 14", out)
+        # Every portrait cell tooltip matches the landscape cell for the same area and week.
+        both = build_mobile_table(self.areas, self.scored, self.weeks)
+        land = both.split('<div class="cc-land">')[1].split('<div class="cc-port">')[0]
+        cell_tips = lambda h: [t for t in re.findall(r'<td[^>]* title="([^"]*)"', h) if t != 'Data source']  # skip the landscape source strip
+        self.assertEqual(sorted(cell_tips(out)), sorted(cell_tips(land)))
+        self.assertEqual(len(cell_tips(out)), 24)
+
+    def test_source_dots_follow_each_week(self):
+        out = build_mobile_portrait_table(self.areas, self.scored, self.weeks)
+        self.assertEqual(out.count('class="cc-pdot"'), 12)
+        self.assertIn('background:#f59e0b" title="Data source"', out)
+        self.assertIn('background:#64748b" title="Data source"', out)
+
+    def test_red_start_marker_only_for_current_week(self):
+        self.assertIn(
+            'class="cc-pstart"',
+            build_mobile_portrait_table(self.areas, self.scored, self.weeks),
+        )
+        self.assertNotIn(
+            'class="cc-pstart"',
+            build_mobile_portrait_table(
+                self.areas, self.scored, self.weeks, mark_next_week=False
+            ),
+        )
+
+    def test_mobile_table_includes_both_orientations(self):
+        out = build_mobile_table(self.areas, self.scored, self.weeks)
+        self.assertIn('class="cc-land"', out)
+        self.assertIn('class="cc-port"', out)
+        self.assertIn("@media (orientation: portrait)", out)
+        self.assertIn('class="cc-ptable"', out)
+        # The landscape cells are unchanged.
+        self.assertEqual(out.count('class="cc-cell"'), 12 * 2)
 
 
 if __name__ == "__main__":
