@@ -93,6 +93,28 @@ def next_week_abs_index(scored: list[ScoredWeek]) -> float:
     return abs(scored[i].temp_index)
 
 
+def season_curve_key(scored: list[ScoredWeek]) -> float:
+    """Circular week of the green/optimal season, in [0, n).
+
+    Neighboring rows then share the same bell of green, with cold and hot as
+    pockets. The year wraps, so late-summer green at both ends of the calendar
+    counts as one season, not two.
+    """
+    n = len(scored)
+    if n == 0:
+        return 0.0
+    sx = 0.0
+    sy = 0.0
+    for i, cell in enumerate(scored):
+        weight = math.exp(-0.5 * (cell.temp_index ** 2))
+        angle = 2.0 * math.pi * i / n
+        sx += weight * math.cos(angle)
+        sy += weight * math.sin(angle)
+    if sx == 0.0 and sy == 0.0:
+        return 0.0
+    return (math.atan2(sy, sx) % (2.0 * math.pi)) / (2.0 * math.pi) * n
+
+
 def optimal_plus_distance(
     abs_index: float,
     distance_mi: float | None,
