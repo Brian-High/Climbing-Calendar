@@ -30,8 +30,11 @@ from src.areas import (
 )
 from src.calendar import DEFAULT_PALETTE, build_heatmap, source_legend
 from src.coverage import assess_coverage, weather_answer
+from src.locate import city_from_ip
 from src.lookup import FEATURED_AREAS, match_area
 from src.pin_map import render_pin_map
+from src.place_field import place_field
+from src.suggestions import clean_saved, place_kind_for_query
 from src.scoring import next_week_abs_index, optimal_plus_distance, score_weeks, season_curve_key
 from src.weather import clear_area_weather, load_weekly_for_areas, week_starts
 
@@ -151,13 +154,6 @@ WELCOME_CSS = """
     border-radius: 12px; padding: 0.6rem 0.8rem; margin: 0.15rem 0 0.7rem;
   }
   .coverage { color: #94a3b8; font-size: 0.92rem; margin-top: 1.4rem; }
-  .st-key-show_weather button {
-    min-height: 3rem; border-radius: 12px; font-weight: 600;
-    background: #86efac; color: #052e16; border: 1px solid #86efac;
-  }
-  .st-key-show_weather button:hover { background: #bbf7d0; color: #052e16; border-color: #bbf7d0; }
-  .st-key-welcome_query input { font-size: 1.05rem; }
-  div[data-testid="stForm"] { border: none; padding: 0; }
 </style>
 """
 
@@ -200,11 +196,12 @@ def _init_state() -> None:
     cfg, _warnings = read_user_config()
     st.session_state.setdefault("view", "welcome")
     st.session_state.setdefault("home_query", cfg.get("home") or DEFAULT_HOME)
-    st.session_state.setdefault("welcome_query", "")
     st.session_state.setdefault("welcome_error", "")
     st.session_state.setdefault("focus_area_id", None)
     st.session_state.setdefault("home_override", None)
     st.session_state.setdefault("max_distance", 400)
+    st.session_state.setdefault("browser_place_applied", False)
+    st.session_state.setdefault("remember_place", None)
 
 
 def _area_by_id(area_id: str | None):
@@ -212,6 +209,18 @@ def _area_by_id(area_id: str | None):
         return None
     catalog, _warnings = load_catalog()
     return next((area for area in catalog if area.id == area_id), None)
+
+
+def _remember_place(kind: str, label: str, lat: float, lon: float, query: str, *, area_id: str = "", detail: str = "") -> None:
+    st.session_state.remember_place = {
+        "kind": kind,
+        "label": label,
+        "detail": detail,
+        "area_id": area_id,
+        "lat": lat,
+        "lon": lon,
+        "query": query or label,
+    }
 
 
 def _open_area(area_id: str) -> None:
@@ -224,21 +233,38 @@ def _open_area(area_id: str) -> None:
     st.session_state.sort_by = "Season curve"
     st.session_state.welcome_error = ""
     st.session_state.view = "app"
+    region = (area.region or "").strip()
+    _remember_place(
+        "crag",
+        area.name,
+        area.lat,
+        area.lon,
+        area.name,
+        area_id=area.id,
+        detail=f"Crag · {region}" if region else "Crag",
+    )
     set_home(area.region or area.name)
 
 
-def _open_place(query: str, lat: float, lon: float, label: str) -> None:
+def _open_place(query: str, lat: float, lon: float, label: str, *, kind: str = "place") -> None:
     st.session_state.focus_area_id = None
     st.session_state.home_query = label
     st.session_state.home_override = (lat, lon, label)
     st.session_state.sort_by = "Near"
     st.session_state.welcome_error = ""
     st.session_state.view = "app"
+    if kind == "zip":
+        detail = "ZIP"
+    elif kind == "near":
+        detail = "Near you"
+    else:
+        kind = "place"
+        detail = "City"
+    _remember_place(kind, label, lat, lon, query or label, detail=detail)
     set_home(label or query)
 
 
 def _browse_new_mexico() -> None:
-    st.session_state.welcome_query = "Albuquerque, NM"
     st.session_state.focus_area_id = None
     _open_place("Albuquerque, NM", ALBUQUERQUE[0], ALBUQUERQUE[1], "Albuquerque, New Mexico")
     st.session_state.sort_by = "Season curve"
@@ -266,7 +292,13 @@ def _go(query: str) -> None:
             f'No crag or place matched "{query}". Try a crag name, a city, or a 5-digit ZIP.'
         )
         return
-    _open_place(query, place.lat, place.lon, place.label or query)
+    _open_place(
+        query,
+        place.lat,
+        place.lon,
+        place.label or query,
+        kind=place_kind_for_query(query),
+    )
     st.rerun()
 
 
@@ -276,6 +308,125 @@ def _featured_chosen() -> None:
     area_id = mapping.get(label or "")
     if area_id:
         _open_area(area_id)
+
+
+_MISSING = object()
+
+
+def _reported_saved():
+    """Browser payload once a field has reported it. `_MISSING` means not yet."""
+    for key in ("welcome_place", "app_place"):
+        state = st.session_state.get(key)
+        if isinstance(state, dict) and "saved" in state:
+            return state.get("saved")
+    return _MISSING
+
+
+def _open_saved(cleaned: dict) -> None:
+    kind = cleaned["kind"]
+    if kind == "crag" and cleaned["area_id"]:
+        area = _area_by_id(cleaned["area_id"])
+        if area is not None:
+            _open_area(area.id)
+            st.session_state.home_query = area.name
+            st.session_state.home_override = (cleaned["lat"], cleaned["lon"], area.name)
+            remembered = dict(st.session_state.remember_place or {})
+            remembered["lat"] = cleaned["lat"]
+            remembered["lon"] = cleaned["lon"]
+            st.session_state.remember_place = remembered
+            return
+    if kind not in {"zip", "near", "place"}:
+        kind = "place"
+    _open_place(
+        cleaned["query"] or cleaned["label"],
+        cleaned["lat"],
+        cleaned["lon"],
+        cleaned["label"],
+        kind=kind,
+    )
+
+
+def _maybe_apply_browser_place() -> None:
+    """Reopen a saved city, ZIP, or crag once per session. An IP guess never does this."""
+    if st.session_state.get("browser_place_applied"):
+        return
+    saved = _reported_saved()
+    if saved is _MISSING:
+        return
+    st.session_state.browser_place_applied = True
+    cleaned = clean_saved(saved)
+    if cleaned is None:
+        return
+    _open_saved(cleaned)
+    st.rerun()
+
+
+def _visitor_ip() -> str | None:
+    ip = st.context.ip_address
+    if not ip:
+        return None
+    return str(ip)
+
+
+def _ensure_near_city() -> dict | None:
+    if "near_city" not in st.session_state:
+        st.session_state.near_city = city_from_ip(_visitor_ip())
+    return st.session_state.get("near_city")
+
+
+def _ip_prefill(key: str) -> str:
+    """City label for an empty field. A cleared field and a saved place stay as they are."""
+    state = st.session_state.get(key)
+    if not isinstance(state, dict) or "saved" not in state or state.get("saved"):
+        return ""
+    if "value" in state:
+        return ""
+    near = _ensure_near_city()
+    if not near:
+        return ""
+    return str(near.get("label") or "")
+
+
+def _mount_place_field(key: str, areas, *, label: str, placeholder: str, button_label: str):
+    initial = _ip_prefill(key)
+    near = st.session_state.get("near_city") if "near_city" in st.session_state else None
+    return place_field(
+        key=key,
+        areas=areas,
+        near=near,
+        remember=st.session_state.get("remember_place"),
+        placeholder=placeholder,
+        button_label=button_label,
+        label=label,
+        initial=initial,
+    )
+
+
+def _apply_pick(pick: dict) -> None:
+    cleaned = clean_saved(pick)
+    if cleaned is None:
+        _go(str(pick.get("label") or pick.get("query") or ""))
+        return
+    _open_saved(cleaned)
+    st.rerun()
+
+
+def _handle_place_result(result) -> None:
+    pick = getattr(result, "pick", None)
+    if isinstance(pick, dict):
+        _apply_pick(pick)
+        return
+    submitted = getattr(result, "submit", None)
+    if isinstance(submitted, str):
+        _go(submitted)
+
+
+def _seed_place_value(key: str, value: str) -> None:
+    state = st.session_state.get(key)
+    if isinstance(state, dict):
+        state["value"] = value
+        return
+    st.session_state[key] = {"value": value}
 
 
 def _map_home() -> tuple[float, float]:
@@ -747,34 +898,24 @@ def _hero() -> None:
 
 
 def render_welcome(catalog, warnings: list[str]) -> None:
-    del catalog
     st.markdown(WELCOME_CSS, unsafe_allow_html=True)
     for warning in warnings:
         st.warning(warning)
     _hero()
 
-    with st.form("start", clear_on_submit=False, border=False):
-        st.text_input(
-            "Crag, city, or ZIP",
-            key="welcome_query",
-            placeholder="Red Rocks, Las Vegas, or 87102",
-            help="A climbing area, a city, a street address, or a US ZIP code.",
+    result = _mount_place_field(
+        "welcome_place",
+        catalog,
+        label="Crag, city, or ZIP",
+        placeholder="Red Rocks, Las Vegas, or 87102",
+        button_label="Show the weather",
+    )
+    _handle_place_result(result)
+    if st.session_state.welcome_error:
+        st.markdown(
+            f'<div class="form-error">{html.escape(st.session_state.welcome_error)}</div>',
+            unsafe_allow_html=True,
         )
-        error_slot = st.empty()
-        show = st.form_submit_button(
-            "Show the weather",
-            type="primary",
-            icon=":material/partly_cloudy_day:",
-            key="show_weather",
-            width="stretch",
-        )
-        if show:
-            _go(str(st.session_state.get("welcome_query") or ""))
-        if st.session_state.welcome_error:
-            error_slot.markdown(
-                f'<div class="form-error">{html.escape(st.session_state.welcome_error)}</div>',
-                unsafe_allow_html=True,
-            )
 
     st.pills(
         "Or start from a crag",
@@ -884,16 +1025,7 @@ def render_app(catalog, warnings: list[str]) -> None:
         else:
             st.title(f"Climbing weather near {place_name}")
     with find_col:
-        with st.form("find_crag", border=False):
-            st.text_input(
-                "Find a crag or city",
-                key="app_query",
-                placeholder="Red Rocks or Las Vegas",
-                label_visibility="collapsed",
-            )
-            find = st.form_submit_button("Show", icon=":material/search:", width="stretch")
-        if find:
-            _go(str(st.session_state.get("app_query") or ""))
+        _app_find()
     add_clicked = False
     with areas_col:
         add_clicked = st.button(
@@ -920,7 +1052,7 @@ def render_app(catalog, warnings: list[str]) -> None:
             search = st.text_input("Search areas", key="area_search")
     with title_col:
         if st.button("Change place", type="tertiary", key="change_place"):
-            st.session_state.welcome_query = st.session_state.get("home_query", "")
+            _seed_place_value("welcome_place", str(st.session_state.get("home_query") or ""))
             st.session_state.welcome_error = ""
             st.session_state.view = "welcome"
             st.rerun()
@@ -1063,8 +1195,24 @@ def render_app(catalog, warnings: list[str]) -> None:
         st.dataframe(rows, width="stretch", hide_index=True)
 
 
+@st.fragment
+def _app_find() -> None:
+    areas, _warnings = load_catalog()
+    result = _mount_place_field(
+        "app_place",
+        areas,
+        label="",
+        placeholder="Red Rocks or Las Vegas",
+        button_label="Show",
+    )
+    _handle_place_result(result)
+    if st.session_state.get("welcome_error"):
+        st.error(st.session_state.welcome_error)
+
+
 def main() -> None:
     _init_state()
+    _maybe_apply_browser_place()
     catalog, warnings = load_catalog()
     if st.session_state.view == "welcome":
         render_welcome(catalog, warnings)
