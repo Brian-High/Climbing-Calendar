@@ -1,0 +1,20 @@
+{
+  "home": "Albuquerque, NM",
+  "catalog": "merged",
+  "hidden_ids": [],
+  "areas": [],
+  "_readme": [
+    "Copy this file to data/user_config.json, or use Areas in the app. The app file is local and is not committed.",
+    "home: where distances start. A town or city name is enough.",
+    "catalog: merged keeps the built-in southern Rockies list and adds areas. mine shows only areas.",
+    "hidden_ids: built-in ids to hide when catalog is merged, such as bishop or smith-rock.",
+    "An area needs a name and either lat and lon, or place. place is a town or park name the app looks up.",
+    "types: sport, trad, boulder, alpine, ice. Other words are kept and can be searched.",
+    "peak_months: months 1-12 that are in season. Those months set the target daytime high. Omit them to use the whole year.",
+    "style_offset_f: degrees added to that target. Leave it out to match the type: boulder -4, alpine +3, ice -6, otherwise 0.",
+    "rain_sensitive: true when rain shuts the rock down. The calendar still colors by temperature.",
+    "elevation_m: meters. Leave it out to use the weather model's elevation.",
+    "id: optional. Reuse a built-in id to replace that area's settings.",
+    "Example area: {\"name\": \"Fontainebleau\", \"place\": \"Fontainebleau, France\", \"types\": [\"boulder\"], \"peak_months\": [4, 5, 6, 9, 10], \"rain_sensitive\": true}"
+  ]
+}

@@ -84,10 +84,42 @@ def _doy_index(day: date) -> int:
     return min(day.timetuple().tm_yday, 365) - 1
 
 
+def season_target(area: Area, doy_high: Iterable[float]) -> tuple[float, float]:
+    """Target high and band width from this area's in-season months.
+
+    Daily normals stay with the pin. The target moves when the season or the
+    style shift changes, so a config edit does not need a new download.
+    """
+    highs = np.asarray(doy_high, dtype=float)
+    months = set(area.peak_months) or set(range(1, 13))
+    mask = np.array([_month_from_doy(i + 1) in months for i in range(len(highs))])
+    season_highs = highs[mask]
+    if season_highs.size == 0 or np.all(np.isnan(season_highs)):
+        season_highs = highs[~np.isnan(highs)]
+    t_opt = float(np.median(season_highs)) + float(area.style_offset_f)
+    sigma = float(np.clip(np.nanstd(season_highs), 12.0, 18.0))
+    return t_opt, sigma
+
+
+def with_season_target(area: Area, profile: ClimateProfile) -> ClimateProfile:
+    if not profile.doy_high:
+        return profile
+    t_opt, sigma = season_target(area, profile.doy_high)
+    return ClimateProfile(
+        t_opt_f=t_opt,
+        sigma_f=sigma,
+        doy_high=profile.doy_high,
+        doy_low=profile.doy_low,
+        doy_precip=profile.doy_precip,
+        source=profile.source,
+    )
+
+
 def synthetic_climate(area: Area) -> ClimateProfile:
     """Physical annual cycle (hot July, cold January). T_opt still comes from peak months."""
     # Rough Southwest / interior West climatology.
-    elev_cool = (area.elevation_m - 1200) / 1000 * 7.5
+    elevation = 1200 if area.elevation_m is None else area.elevation_m
+    elev_cool = (elevation - 1200) / 1000 * 7.5
     mean = 68 - elev_cool - max(0.0, area.lat - 32) * 0.35
     amplitude = 18 + max(0.0, area.lat - 28) * 0.45
     highs, lows, precips = [], [], []
@@ -100,9 +132,7 @@ def synthetic_climate(area: Area) -> ClimateProfile:
         monsoon = math.exp(-0.5 * ((doy - 210) / 25) ** 2)
         winter_storm = math.exp(-0.5 * ((doy - 20) / 40) ** 2)
         precips.append(0.12 + 0.45 * monsoon + 0.12 * winter_storm)
-    season = [highs[d - 1] for d in range(1, 366) if _month_from_doy(d) in area.peak_months]
-    t_opt = float(np.median(season)) + area.style_offset_f
-    sigma = float(np.clip(np.std(season), 12, 18))
+    t_opt, sigma = season_target(area, highs)
     return ClimateProfile(t_opt, sigma, highs, lows, precips, "synthetic")
 
 
@@ -140,6 +170,8 @@ def fetch_archive_daily(area: Area) -> dict:
         "precipitation_unit": "inch",
         "timezone": "auto",
     }
+    if area.elevation_m is None:
+        return _get_json(ARCHIVE_URL, params)
     try:
         return _get_json(ARCHIVE_URL, {**params, "elevation": area.elevation_m})
     except requests.HTTPError:
@@ -171,10 +203,7 @@ def climate_from_archive(area: Area, payload: dict) -> ClimateProfile:
             idx = np.arange(len(arr))
             arr[nans] = np.interp(idx[nans], idx[~nans], arr[~nans])
 
-    season_mask = np.array([_month_from_doy(i + 1) in area.peak_months for i in range(365)])
-    season_highs = doy_high[season_mask]
-    t_opt = float(np.median(season_highs)) + area.style_offset_f
-    sigma = float(np.clip(np.nanstd(season_highs), 12.0, 18.0))
+    t_opt, sigma = season_target(area, doy_high)
     return ClimateProfile(
         t_opt_f=t_opt,
         sigma_f=sigma,
@@ -185,34 +214,38 @@ def climate_from_archive(area: Area, payload: dict) -> ClimateProfile:
     )
 
 
+def _cached_profile(area: Area, cached: dict) -> ClimateProfile:
+    profile = ClimateProfile(
+        t_opt_f=cached["t_opt_f"],
+        sigma_f=cached["sigma_f"],
+        doy_high=cached["doy_high"],
+        doy_low=cached["doy_low"],
+        doy_precip=cached["doy_precip"],
+        source=cached.get("source", "climate"),
+    )
+    return with_season_target(area, profile)
+
+
+def clear_area_weather(area_id: str) -> None:
+    for kind in ("climate", "forecast", "seasonal"):
+        _cache_path(kind, f"{area_id}.json").unlink(missing_ok=True)
+
+
 def load_climate(area: Area) -> ClimateProfile:
     path = _cache_path("climate", f"{area.id}.json")
     cached = _read_json(path, timedelta(days=CLIMATE_TTL_DAYS))
     if cached and cached.get("source") != "synthetic":
-        return ClimateProfile(
-            t_opt_f=cached["t_opt_f"],
-            sigma_f=cached["sigma_f"],
-            doy_high=cached["doy_high"],
-            doy_low=cached["doy_low"],
-            doy_precip=cached["doy_precip"],
-            source=cached.get("source", "climate"),
-        )
+        return _cached_profile(area, cached)
     if cached and cached.get("source") == "synthetic":
         short = _read_json(path, timedelta(hours=6))
         if short:
-            return ClimateProfile(
-                t_opt_f=cached["t_opt_f"],
-                sigma_f=cached["sigma_f"],
-                doy_high=cached["doy_high"],
-                doy_low=cached["doy_low"],
-                doy_precip=cached["doy_precip"],
-                source="synthetic",
-            )
+            return _cached_profile(area, cached)
     try:
         payload = fetch_archive_daily(area)
         profile = climate_from_archive(area, payload)
     except (requests.RequestException, KeyError, ValueError, AssertionError):
         profile = synthetic_climate(area)
+    profile = with_season_target(area, profile)
     _write_json(
         path,
         {
@@ -235,14 +268,7 @@ def load_climates(areas: Iterable[Area]) -> dict[str, ClimateProfile]:
         path = _cache_path("climate", f"{area.id}.json")
         cached = _read_json(path, timedelta(days=CLIMATE_TTL_DAYS))
         if cached:
-            out[area.id] = ClimateProfile(
-                t_opt_f=cached["t_opt_f"],
-                sigma_f=cached["sigma_f"],
-                doy_high=cached["doy_high"],
-                doy_low=cached["doy_low"],
-                doy_precip=cached["doy_precip"],
-                source=cached.get("source", "climate"),
-            )
+            out[area.id] = _cached_profile(area, cached)
         else:
             missing.append(area)
 

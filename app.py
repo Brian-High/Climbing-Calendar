@@ -3,21 +3,33 @@ from __future__ import annotations
 import html
 from datetime import date
 
+import requests
 import streamlit as st
 
 from src.areas import (
     CLIMBING_TYPES,
     DEFAULT_HOME,
-    RING_LABELS,
+    MONTH_NAMES,
     attach_distances,
+    catalog_stamp,
     filter_areas,
     geocode_home,
-    load_areas,
+    load_builtin_areas,
+    load_catalog,
+    read_user_config,
+    remove_user_area,
     resolve_place,
+    save_user_config,
+    search_places,
+    set_home,
+    slugify,
+    style_offset_for_types,
+    unique_id,
+    upsert_user_area,
 )
 from src.calendar import DEFAULT_PALETTE, build_heatmap, empty_figure, source_legend
 from src.scoring import next_week_abs_index, optimal_plus_distance, score_weeks, season_curve_key
-from src.weather import load_weekly_for_areas, week_starts
+from src.weather import clear_area_weather, load_weekly_for_areas, week_starts
 
 st.set_page_config(
     page_title="Climbing Weather Calendar",
@@ -32,6 +44,32 @@ SORT_HELP = (
     "Trip uses next week, plus 0.5σ of penalty at the max-distance slider. "
     "Season curve lines up each area’s green band so cold and hot form pockets."
 )
+CATALOG_LABELS = {
+    "Built-in list plus mine": "merged",
+    "Only areas I add": "mine",
+}
+COMFORT_OPTIONS = [
+    "Match the climbing type",
+    "Cooler than a typical in-season day",
+    "A typical in-season day",
+    "Warmer than a typical in-season day",
+    "Much colder",
+]
+COMFORT_OFFSET = {
+    "Match the climbing type": None,
+    "Cooler than a typical in-season day": -4.0,
+    "A typical in-season day": 0.0,
+    "Warmer than a typical in-season day": 3.0,
+    "Much colder": -6.0,
+}
+SEASON_PRESETS = {
+    "Shoulder": [3, 4, 5, 9, 10, 11],
+    "Spring": [3, 4, 5, 6],
+    "Summer": [6, 7, 8, 9],
+    "Fall": [9, 10, 11],
+    "Winter": [11, 12, 1, 2, 3],
+    "All year": list(range(1, 13)),
+}
 EXAMPLES = {
     "Albuquerque": "Albuquerque, NM",
     "Santa Fe": "Santa Fe, NM",
@@ -175,9 +213,10 @@ APP_CSS = """
 
 
 def _init_state() -> None:
+    cfg, _warnings = read_user_config()
     st.session_state.setdefault("view", "welcome")
     st.session_state.setdefault("intent", "calendar")
-    st.session_state.setdefault("home_query", DEFAULT_HOME)
+    st.session_state.setdefault("home_query", cfg.get("home") or DEFAULT_HOME)
     st.session_state.setdefault("welcome_query", "")
     st.session_state.setdefault("welcome_error", "")
 
@@ -192,6 +231,7 @@ def _apply_example() -> None:
 def _browse_new_mexico() -> None:
     st.session_state.welcome_query = "Albuquerque, NM"
     st.session_state.home_query = "Albuquerque, NM"
+    set_home("Albuquerque, NM")
     st.session_state.intent = "calendar"
     st.session_state.sort_by = "Season curve"
     st.session_state.welcome_error = ""
@@ -204,8 +244,10 @@ def cached_geocode(query: str):
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
-def cached_weather(area_ids: tuple[str, ...]):
-    catalog = {a.id: a for a in load_areas()}
+def cached_weather(area_ids: tuple[str, ...], catalog_stamp: float):
+    """`catalog_stamp` is the config mtime, so an edit refreshes this cache."""
+    del catalog_stamp
+    catalog = {area.id: area for area in load_catalog()[0]}
     areas = [catalog[i] for i in area_ids if i in catalog]
     weeks = week_starts()
     climates, series = load_weekly_for_areas(areas, weeks)
@@ -231,17 +273,387 @@ def _enter(intent: str) -> None:
         return
     st.session_state.welcome_error = ""
     st.session_state.home_query = query
+    set_home(query)
     st.session_state.intent = intent
     st.session_state.sort_by = "Trip" if intent == "where" else "Season curve"
     st.session_state.view = "app"
     st.rerun()
 
 
-def _hero(area_count: int) -> None:
+def _init_widget(key: str, value) -> None:
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+
+def _json_number(value: float) -> int | float:
+    number = round(float(value), 5)
+    if number.is_integer():
+        return int(number)
+    return number
+
+
+def _month_names(months: list[int]) -> list[str]:
+    return [MONTH_NAMES[month - 1] for month in months if 1 <= int(month) <= 12]
+
+
+def _known_types(types: list[str]) -> tuple[list[str], list[str]]:
+    known_names = {item.lower() for item in CLIMBING_TYPES}
+    known = [item for item in types if item.lower() in known_names]
+    custom = [item for item in types if item.lower() not in known_names]
+    return known, custom
+
+
+def _style_offset(choice: str, types: list[str], fallback: float) -> float:
+    if choice == "Match the climbing type":
+        return style_offset_for_types(types)
+    mapped = COMFORT_OFFSET.get(choice)
+    if mapped is None:
+        return fallback
+    return mapped
+
+
+def _set_months(key: str, months: list[int]) -> None:
+    st.session_state[key] = _month_names(months)
+
+
+def _elev_value(value) -> int | None:
+    if value is None or value == "":
+        return None
+    number = int(round(float(value)))
+    return None if number <= 0 else number
+
+
+def _pin_changed(previous: dict | None, area: dict) -> bool:
+    if previous is None:
+        return False
+    if abs(float(previous.get("lat") or 0) - float(area["lat"])) > 1e-4:
+        return True
+    if abs(float(previous.get("lon") or 0) - float(area["lon"])) > 1e-4:
+        return True
+    return _elev_value(previous.get("elevation_m")) != _elev_value(area.get("elevation_m"))
+
+
+def _save_list_settings() -> None:
+    cfg, _warnings = read_user_config()
+    if cfg.get("_invalid"):
+        return
+    cfg["catalog"] = CATALOG_LABELS.get(st.session_state.get("catalog_choice"), "merged")
+    cfg["hidden_ids"] = list(st.session_state.get("hidden_area_ids") or [])
+    save_user_config(cfg)
+
+
+def _clear_replaced_weather(removed: dict) -> None:
+    area_id = str(removed.get("id") or slugify(str(removed.get("name") or "")))
+    if not area_id:
+        return
+    original = {area.id: area for area in load_builtin_areas()}.get(area_id)
+    if original is None:
+        clear_area_weather(area_id)
+        return
+    moved = (
+        abs(original.lat - float(removed.get("lat") or original.lat)) > 1e-4
+        or abs(original.lon - float(removed.get("lon") or original.lon)) > 1e-4
+        or _elev_value(original.elevation_m) != _elev_value(removed.get("elevation_m"))
+    )
+    if moved:
+        clear_area_weather(area_id)
+
+
+def _remove_area(index: int) -> None:
+    cfg, _warnings = read_user_config()
+    if cfg.get("_invalid"):
+        return
+    removed = remove_user_area(cfg, index)
+    if removed is None:
+        return
+    save_user_config(cfg)
+    _clear_replaced_weather(removed)
+    st.session_state["area_editor"] = "New area"
+
+
+@st.dialog("Climbing areas", width="large", on_dismiss="rerun")
+def areas_dialog() -> None:
+    cfg, warnings = read_user_config()
+    for warning in warnings:
+        st.warning(warning)
+    if cfg.get("_invalid"):
+        st.error("Fix data/user_config.json before adding areas. Nothing was changed.")
+        return
+
+    st.markdown(
+        "The built-in list is the southern Rockies. For another region, set your home, "
+        "then add the crags you climb. Search for the place, mark the in-season months, "
+        "and choose how the temperature should feel. Green weeks are daytime highs near "
+        "the usual high in those months."
+    )
+    st.caption(
+        f"Distances use Home: **{cfg.get('home') or DEFAULT_HOME}**. "
+        "Edits go to `data/user_config.json`. Field notes are in `data/user_config.example.json`."
+    )
+
+    builtin = load_builtin_areas()
+    names = {area.id: area.name for area in builtin}
+    catalog_labels = list(CATALOG_LABELS)
+    current_catalog = next(
+        (label for label, value in CATALOG_LABELS.items() if value == cfg.get("catalog")),
+        catalog_labels[0],
+    )
+    _init_widget("catalog_choice", current_catalog)
+    _init_widget(
+        "hidden_area_ids",
+        [area_id for area_id in cfg.get("hidden_ids") or [] if area_id in names],
+    )
+    st.radio(
+        "Which areas to show",
+        catalog_labels,
+        key="catalog_choice",
+        on_change=_save_list_settings,
+        help="Only areas I add hides the built-in list. Use that outside the southern Rockies.",
+    )
+    if st.session_state.catalog_choice == catalog_labels[0]:
+        st.multiselect(
+            "Hide built-in areas",
+            options=list(names),
+            format_func=lambda area_id: names.get(area_id, area_id),
+            key="hidden_area_ids",
+            on_change=_save_list_settings,
+        )
+
+    rows = list(cfg.get("areas") or [])
+    if rows:
+        st.subheader("Your areas")
+        for index, row in enumerate(rows):
+            label = str(row.get("name") or row.get("place") or f"Area {index + 1}")
+            region = str(row.get("region") or "")
+            left, right = st.columns([5, 1])
+            left.markdown(f"**{label}**" + (f" · {region}" if region else ""))
+            right.button("Remove", key=f"remove_area_{index}", on_click=_remove_area, args=(index,))
+
+    st.subheader("Add or edit")
+    option_rows: list[tuple[str, dict | None, int | None]] = [("New area", None, None)]
+    for index, row in enumerate(rows):
+        label = str(row.get("name") or row.get("place") or f"Area {index + 1}")
+        suffix = row.get("id") or index
+        option_rows.append((f"{label} ({suffix})", row, index))
+    options = [label for label, _row, _index in option_rows]
+    if st.session_state.get("area_editor") not in options:
+        st.session_state["area_editor"] = "New area"
+    choice = st.selectbox("Area", options, key="area_editor")
+    _choice, selected, row_index = option_rows[options.index(choice)]
+    existing = selected or {}
+    prefix = "draft_new" if selected is None else f"draft_row_{row_index}"
+
+    known, custom = _known_types([str(item) for item in existing.get("types") or []])
+    if selected is None and not known:
+        known = ["sport"]
+    stored_offset = existing.get("style_offset_f")
+    offset = style_offset_for_types(known + custom) if stored_offset is None else float(stored_offset)
+    comfort = "Match the climbing type"
+    if stored_offset is not None and abs(offset - style_offset_for_types(known + custom)) >= 1e-6:
+        comfort = next(
+            (
+                label
+                for label, value in COMFORT_OFFSET.items()
+                if value is not None and abs(offset - value) < 1e-6
+            ),
+            f"Keep {offset:+.0f}°F",
+        )
+    comfort_options = list(COMFORT_OPTIONS)
+    if comfort not in comfort_options:
+        comfort_options.insert(0, comfort)
+
+    _init_widget(f"{prefix}_name", str(existing.get("name") or ""))
+    _init_widget(f"{prefix}_lat", float(existing.get("lat") or 0.0))
+    _init_widget(f"{prefix}_lon", float(existing.get("lon") or 0.0))
+    _init_widget(f"{prefix}_elev", int(existing.get("elevation_m") or 0))
+    _init_widget(f"{prefix}_region", str(existing.get("region") or ""))
+    _init_widget(f"{prefix}_state", str(existing.get("state") or ""))
+    _init_widget(f"{prefix}_pinned", selected is not None)
+    _init_widget(f"{prefix}_types", known)
+    _init_widget(
+        f"{prefix}_months",
+        _month_names([int(month) for month in existing.get("peak_months") or []]),
+    )
+    _init_widget(f"{prefix}_comfort", comfort)
+    _init_widget(f"{prefix}_rain", bool(existing.get("rain_sensitive", False)))
+
+    st.text_input(
+        "Search place",
+        placeholder="Fontainebleau, or Red River Gorge",
+        key="place_query",
+    )
+    if st.button("Search", key="place_search"):
+        try:
+            hits = search_places(str(st.session_state.get("place_query") or ""), count=5)
+        except requests.RequestException:
+            st.session_state["place_hits"] = []
+            st.session_state["place_error"] = "Place search failed. Check the connection and try again."
+        else:
+            st.session_state["place_hits"] = [
+                {
+                    "name": hit.name,
+                    "label": hit.label,
+                    "lat": hit.lat,
+                    "lon": hit.lon,
+                    "elevation_m": hit.elevation_m,
+                    "region": hit.region,
+                    "state": hit.state,
+                }
+                for hit in hits
+            ]
+            st.session_state["place_error"] = (
+                "" if hits else "No matches. Try a town, park, or crag name."
+            )
+    if st.session_state.get("place_error"):
+        st.caption(st.session_state["place_error"])
+    hits = list(st.session_state.get("place_hits") or [])
+    if hits:
+        labels = [str(hit["label"]) for hit in hits]
+        if st.session_state.get("place_pick") not in labels:
+            st.session_state["place_pick"] = labels[0]
+        pick = st.radio("Matches", labels, key="place_pick")
+        hit = hits[labels.index(pick)]
+        if st.button("Use this place", key="use_place"):
+            if not str(st.session_state.get(f"{prefix}_name") or "").strip():
+                st.session_state[f"{prefix}_name"] = hit["name"]
+            st.session_state[f"{prefix}_lat"] = float(hit["lat"])
+            st.session_state[f"{prefix}_lon"] = float(hit["lon"])
+            st.session_state[f"{prefix}_elev"] = int(hit["elevation_m"] or 0)
+            st.session_state[f"{prefix}_region"] = hit["region"]
+            st.session_state[f"{prefix}_state"] = hit["state"]
+            st.session_state[f"{prefix}_pinned"] = True
+
+    st.text_input("Name", key=f"{prefix}_name")
+    st.pills("Climbing type", CLIMBING_TYPES, selection_mode="multi", key=f"{prefix}_types")
+    preset_cols = st.columns(len(SEASON_PRESETS))
+    for column, (label, month_numbers) in zip(preset_cols, SEASON_PRESETS.items()):
+        column.button(
+            label,
+            key=f"{prefix}_preset_{label}",
+            on_click=_set_months,
+            args=(f"{prefix}_months", month_numbers),
+        )
+    st.pills(
+        "In-season months",
+        MONTH_NAMES,
+        selection_mode="multi",
+        key=f"{prefix}_months",
+        help="The target temperature is the usual daytime high in these months.",
+    )
+    st.selectbox(
+        "Temperature target",
+        comfort_options,
+        key=f"{prefix}_comfort",
+        help=(
+            "Green is a daytime high near the usual high in the months you marked, plus this shift. "
+            "Cooler fits friction bouldering. Warmer fits alpine rock. Much colder fits ice."
+        ),
+    )
+    chosen_types = [str(item) for item in (st.session_state.get(f"{prefix}_types") or [])]
+    shift = _style_offset(
+        str(st.session_state.get(f"{prefix}_comfort") or ""),
+        chosen_types + custom,
+        offset,
+    )
+    st.caption(f"Target shift: {shift:+.0f}°F from the usual in-season high.")
+    st.checkbox(
+        "Rain shuts this down",
+        key=f"{prefix}_rain",
+        help="Saved with the area. The calendar still colors by temperature.",
+    )
+    with st.expander("Adjust the pin"):
+        st.number_input(
+            "Latitude",
+            min_value=-90.0,
+            max_value=90.0,
+            step=0.001,
+            format="%.5f",
+            key=f"{prefix}_lat",
+        )
+        st.number_input(
+            "Longitude",
+            min_value=-180.0,
+            max_value=180.0,
+            step=0.001,
+            format="%.5f",
+            key=f"{prefix}_lon",
+        )
+        st.number_input(
+            "Elevation (m)",
+            min_value=0,
+            max_value=9000,
+            step=10,
+            key=f"{prefix}_elev",
+            help="0 lets the weather model choose the elevation for this pin.",
+        )
+        st.text_input("Region", key=f"{prefix}_region")
+
+    if not st.button("Save area", type="primary", key="save_area"):
+        return
+    name = str(st.session_state.get(f"{prefix}_name") or "").strip()
+    type_values = [str(item) for item in (st.session_state.get(f"{prefix}_types") or [])]
+    month_labels = [str(item) for item in (st.session_state.get(f"{prefix}_months") or [])]
+    month_numbers = [MONTH_NAMES.index(label) + 1 for label in month_labels if label in MONTH_NAMES]
+    lat = float(st.session_state.get(f"{prefix}_lat") or 0)
+    lon = float(st.session_state.get(f"{prefix}_lon") or 0)
+    pinned = bool(st.session_state.get(f"{prefix}_pinned"))
+    errors = []
+    if not name:
+        errors.append("Give the area a name.")
+    if not type_values and not custom:
+        errors.append("Choose at least one climbing type.")
+    if not month_numbers:
+        errors.append("Mark at least one in-season month. Shoulder is the usual rock season.")
+    if not pinned and lat == 0 and lon == 0:
+        errors.append("Search for the place and choose Use this place, or enter a pin.")
+    for message in errors:
+        st.error(message)
+    if errors:
+        return
+    elev = _elev_value(st.session_state.get(f"{prefix}_elev"))
+    area = {
+        "name": name,
+        "region": str(st.session_state.get(f"{prefix}_region") or "").strip(),
+        "state": str(st.session_state.get(f"{prefix}_state") or "").strip(),
+        "lat": round(lat, 5),
+        "lon": round(lon, 5),
+        "elevation_m": elev,
+        "types": type_values + custom,
+        "peak_months": month_numbers,
+        "style_offset_f": _json_number(
+            _style_offset(
+                str(st.session_state.get(f"{prefix}_comfort") or ""),
+                type_values + custom,
+                offset,
+            )
+        ),
+        "rain_sensitive": bool(st.session_state.get(f"{prefix}_rain")),
+    }
+    fresh, _warnings = read_user_config()
+    if selected is None:
+        taken = {item.id for item in builtin}
+        taken.update(str(row.get("id")) for row in (fresh.get("areas") or []) if row.get("id"))
+        area["id"] = unique_id(name, taken)
+        previous = None
+    else:
+        area["id"] = str(existing.get("id") or unique_id(name, set()))
+        previous = existing
+    if _pin_changed(previous, area):
+        clear_area_weather(str(area["id"]))
+    upsert_user_area(fresh, area, replace_index=row_index)
+    save_user_config(fresh)
+    if selected is None:
+        for key in list(st.session_state.keys()):
+            if str(key).startswith("draft_new"):
+                del st.session_state[key]
+    st.rerun()
+
+
+def _hero(area_count: int, scope: str) -> None:
     st.markdown(
         f"""
         <div class="hero">
-          <div class="eyebrow">Western climbing areas · {area_count} crags · 52 weeks</div>
+          <div class="eyebrow">{html.escape(scope)} · {area_count} crags · 52 weeks</div>
           <h1>Climbing<br><em>Weather</em><br>Calendar</h1>
           <p class="lede">See when the rock is right. Enter a city, address, or ZIP, then ask where to climb, or open the year for your area.</p>
           <div class="scale" aria-hidden="true">
@@ -260,11 +672,24 @@ def _hero(area_count: int) -> None:
     )
 
 
-def render_welcome(catalog) -> None:
+def render_welcome(catalog, warnings: list[str]) -> None:
     st.markdown(WELCOME_CSS, unsafe_allow_html=True)
+    for warning in warnings:
+        st.warning(warning)
+    cfg, _config_warnings = read_user_config()
+    added = len(cfg.get("areas") or [])
+    if cfg.get("catalog") == "mine":
+        scope = "Your climbing areas"
+    elif added:
+        scope = "Western climbing areas, plus yours"
+    else:
+        scope = "Western climbing areas"
     by_id = {area.id: area.name for area in catalog}
-    spotlight = " · ".join(by_id[i] for i in SPOTLIGHT_IDS if i in by_id)
-    _hero(len(catalog))
+    if cfg.get("catalog") == "mine":
+        spotlight = " · ".join(area.name for area in catalog[:6]) or "No areas yet. Add the crags you climb."
+    else:
+        spotlight = " · ".join(by_id[i] for i in SPOTLIGHT_IDS if i in by_id)
+    _hero(len(catalog), scope)
 
     with st.form("start", clear_on_submit=False, border=False):
         st.text_input(
@@ -334,6 +759,8 @@ def render_welcome(catalog) -> None:
         key="browse_nm",
         on_click=_browse_new_mexico,
     )
+    if st.button("Add a climbing area", type="tertiary", key="welcome_areas"):
+        areas_dialog()
     st.markdown(
         f'<p class="coverage">{html.escape(spotlight)}</p>',
         unsafe_allow_html=True,
@@ -378,14 +805,17 @@ def _render_picks(areas, scored, label: str) -> None:
         )
 
 
-def render_app() -> None:
+def render_app(catalog, warnings: list[str]) -> None:
     st.markdown(APP_CSS, unsafe_allow_html=True)
-    catalog = load_areas()
+    for warning in warnings:
+        st.warning(warning)
     intent = st.session_state.get("intent", "calendar")
     if "sort_by" not in st.session_state:
         st.session_state.sort_by = "Trip" if intent == "where" else "Season curve"
 
-    title_col, place_col, filter_col = st.columns([5.4, 1.35, 1], vertical_alignment="bottom")
+    title_col, place_col, areas_col, filter_col = st.columns(
+        [4.6, 1.35, 1, 1], vertical_alignment="bottom"
+    )
     with title_col:
         st.title("Where should I climb?" if intent == "where" else "Climbing Weather Calendar")
     with place_col:
@@ -395,6 +825,9 @@ def render_app() -> None:
             st.session_state.welcome_error = ""
             st.session_state.view = "welcome"
             st.rerun()
+    with areas_col:
+        if st.button("Areas", icon=":material/add_location:", key="open_areas", width="stretch"):
+            areas_dialog()
     with filter_col:
         with st.popover("Filters", icon=":material/tune:", width="stretch"):
             home_query = st.text_input(
@@ -402,6 +835,7 @@ def render_app() -> None:
                 key="home_query",
                 help="City, street address, or US ZIP code.",
             )
+            set_home(home_query)
             max_distance = st.slider("Max distance (miles)", 50, 1500, 400, 25)
             types = st.pills(
                 "Climbing type",
@@ -445,14 +879,14 @@ def render_app() -> None:
     if not areas:
         st.plotly_chart(
             empty_figure(
-                "No areas match these filters. Raise the distance or add a climbing type.",
+                "No areas match these filters. Raise the distance, change the climbing type, or add a crag with Areas.",
             ),
             width="stretch",
         )
         return
 
     with st.spinner("Loading weather (forecast + climate normals)…"):
-        weeks, climates, series = cached_weather(tuple(a.id for a in areas))
+        weeks, climates, series = cached_weather(tuple(a.id for a in areas), catalog_stamp())
 
     scored = {
         area.id: score_weeks(area, climates[area.id], series[area.id])
@@ -502,7 +936,7 @@ def render_app() -> None:
             rows.append(
                 {
                     "Area": area.name,
-                    "Group": RING_LABELS[area.ring],
+                    "Region": area.region or area.state,
                     "Miles": area.distance_mi,
                     "Types": ", ".join(area.types),
                     "Season": area.peak_month_label,
@@ -516,10 +950,11 @@ def render_app() -> None:
 
 def main() -> None:
     _init_state()
+    catalog, warnings = load_catalog()
     if st.session_state.view == "welcome":
-        render_welcome(load_areas())
+        render_welcome(catalog, warnings)
     else:
-        render_app()
+        render_app(catalog, warnings)
 
 
 if __name__ == "__main__":
