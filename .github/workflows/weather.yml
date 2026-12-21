@@ -1,0 +1,50 @@
+name: weather
+
+# Schedule and manual runs only. A weather commit does not start this
+# workflow again. The commit message carries [skip ci] for any push-triggered
+# workflow that honors it. Pages still deploys because that workflow does not
+# look at the message.
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+    - cron: "0 17 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Write web/data/weather.json without pushing
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weather-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install fetch dependencies
+        run: pip install "numpy>=1.26" "requests>=2.32"
+      - name: Publish weather.json
+        run: python scripts/publish_weather.py
+      - name: Push weather.json
+        if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/data/weather.json web/data/areas.json
+          if git diff --cached --quiet; then
+            echo "Weather is unchanged."
+            exit 0
+          fi
+          git commit -m "Refresh catalog weather [skip ci]"
+          git push

@@ -1,0 +1,91 @@
+{
+  "score": {
+    "t_opt_f": 70.0,
+    "sigma_f": 12.0,
+    "high_f": 62.5,
+    "low_f": 41.0,
+    "precip_in": 0.02,
+    "source": "forecast",
+    "week_start": "2026-12-14",
+    "expected": {
+      "score": 0.8959566209925681,
+      "temp_index": -0.46875,
+      "band": "right",
+      "t_opt_f": 70.0,
+      "sigma_f": 16.0
+    }
+  },
+  "season_target": {
+    "peak_months": [
+      6,
+      7
+    ],
+    "style_offset_f": -4.0,
+    "expected_t_opt_f": 50.0,
+    "expected_sigma_f": 12.0
+  },
+  "blend": {
+    "doy_high": 60.0,
+    "doy_low": 40.0,
+    "doy_precip": 0.01,
+    "weeks": [
+      "2026-12-14",
+      "2026-12-21"
+    ],
+    "forecast": [
+      {
+        "date": "2026-12-14",
+        "high": 10,
+        "low": 0,
+        "precip": 0.1
+      },
+      {
+        "date": "2026-12-15",
+        "high": 20,
+        "low": 5,
+        "precip": 0.2
+      },
+      {
+        "date": "2026-12-16",
+        "high": 30,
+        "low": 10,
+        "precip": 0.3
+      }
+    ],
+    "seasonal": [
+      {
+        "date": "2026-12-21",
+        "kind": "weekly",
+        "anomaly": 2.0,
+        "precip": 0.2
+      }
+    ],
+    "expected": [
+      {
+        "week_start": "2026-12-14",
+        "high_f": 20.0,
+        "low_f": 5.0,
+        "precip_in": 0.6000000000000001,
+        "source": "forecast"
+      },
+      {
+        "week_start": "2026-12-21",
+        "high_f": 63.6,
+        "low_f": 43.6,
+        "precip_in": 0.135,
+        "source": "seasonal"
+      }
+    ]
+  },
+  "scale_color": {
+    "index": 1,
+    "hex": "#d4db60"
+  },
+  "haversine": {
+    "lat1": 35.81509,
+    "lon1": -106.532,
+    "lat2": 35.207,
+    "lon2": -106.448,
+    "miles": 42.28020328631673
+  }
+}
