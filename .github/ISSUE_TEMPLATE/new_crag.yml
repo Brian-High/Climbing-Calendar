@@ -1,0 +1,45 @@
+name: New climbing area
+description: Propose a crag for the shared calendar
+title: "Add crag: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pinned on the calendar. Add it to data/areas.json when it should be shared. The next weather run then fetches its forecast.
+  - type: input
+    id: name
+    attributes:
+      label: Name
+    validations:
+      required: true
+  - type: input
+    id: latitude
+    attributes:
+      label: Latitude
+    validations:
+      required: true
+  - type: input
+    id: longitude
+    attributes:
+      label: Longitude
+    validations:
+      required: true
+  - type: input
+    id: types
+    attributes:
+      label: Climbing types
+      description: sport, trad, boulder, alpine, ice
+  - type: input
+    id: months
+    attributes:
+      label: In-season months
+  - type: input
+    id: comfort
+    attributes:
+      label: Comfort
+      description: How the target high compares with a typical in-season day
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Region, elevation, and style offset for data/areas.json
