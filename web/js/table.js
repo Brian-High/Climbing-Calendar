@@ -133,7 +133,7 @@ function landscape(areas, scored, weeks, onSelect) {
   return land;
 }
 
-const PORTRAIT_WEEK_COL = 72;
+const PORTRAIT_WEEK_COL = 48;
 const PORTRAIT_AREA_COL = 33;
 
 function portrait(areas, scored, weeks, onSelect) {
@@ -178,7 +178,7 @@ function portrait(areas, scored, weeks, onSelect) {
   table.append(cols, el("thead", {}, [headRow]), body);
   scroll.append(table);
   const port = el("div", { class: "cc-port" }, [scroll]);
-  if (areas.length > 8) port.append(el("div", { class: "cc-hint", text: "Swipe sideways to see every area." }));
+  if (areas.length > 9) port.append(el("div", { class: "cc-hint", text: "Swipe sideways to see every area." }));
   return port;
 }
 

@@ -229,7 +229,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .cc-table, .cc-ptable { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 11px; }
 .cc-ptable { table-layout: fixed; width: max-content; }
 .cc-table th, .cc-table td, .cc-ptable th, .cc-ptable td { padding: 0; font-weight: 400; }
-.cc-ptable col.cc-pweek-col { width: 72px; }
+.cc-ptable col.cc-pweek-col { width: 48px; }
 .cc-ptable col.cc-parea-col { width: 33px; }
 .cc-name {
   position: sticky; left: 0; z-index: 2; background: #111827; width: 124px; min-width: 124px; max-width: 124px;
@@ -245,12 +245,12 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .cc-legend, .cc-keys { display: flex; gap: 10px; justify-content: center; align-items: center; font-size: 10px; color: #cbd5e1; margin-top: 8px; }
 .cc-bar { height: 9px; width: 55%; border-radius: 99px; }
 .cc-dot, .cc-pdot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 3px; }
-.cc-pdot { width: 6px; height: 6px; }
+.cc-pdot { width: 6px; height: 6px; margin-right: 2px; }
 .cc-hint { font-size: 10px; color: #94a3b8; text-align: center; margin-top: 4px; }
 .cc-ptable .cc-pweek {
   position: sticky; left: 0; z-index: 2; background: #111827;
-  width: 72px; min-width: 72px; max-width: 72px;
-  text-align: right; padding: 0 8px 0 3px; color: #cbd5e1; font-size: 10px;
+  width: 48px; min-width: 48px; max-width: 48px;
+  text-align: right; padding: 0 5px 0 1px; color: #cbd5e1; font-size: 10px;
   line-height: 13px; white-space: nowrap;
 }
 .cc-ptable thead {
@@ -288,7 +288,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .cc-ptable thead th.cc-pweek {
   position: sticky; left: 0; z-index: 5; background: #111827;
   height: 78px;
-  padding: 0 8px 0 3px;
+  padding: 0 5px 0 1px;
   box-shadow: 1px 0 0 #111827;
 }
 .cc-pcell { height: 13px; border-bottom: 1px solid #111827; border-right: 1px solid #111827; }
