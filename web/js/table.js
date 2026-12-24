@@ -133,12 +133,22 @@ function landscape(areas, scored, weeks, onSelect) {
   return land;
 }
 
+const PORTRAIT_WEEK_COL = 78;
+const PORTRAIT_AREA_COL = 50;
+
 function portrait(areas, scored, weeks, onSelect) {
   const scroll = el("div", { class: "cc-pscroll" });
   const table = el("table", { class: "cc-ptable" });
-  table.style.minWidth = `${70 + 56 * areas.length}px`;
+  table.style.minWidth = `${PORTRAIT_WEEK_COL + PORTRAIT_AREA_COL * areas.length}px`;
+  const cols = el("colgroup");
+  cols.append(el("col", { class: "cc-pweek-col" }));
+  for (let i = 0; i < areas.length; i += 1) cols.append(el("col", { class: "cc-parea-col" }));
   const headRow = el("tr", {}, [el("th", { class: "cc-pweek" })]);
-  for (const area of areas) headRow.append(el("th", { title: area.name, text: area.name }));
+  for (const area of areas) {
+    const header = el("th", { title: area.name });
+    header.append(el("span", { class: "cc-parea", text: area.name }));
+    headRow.append(header);
+  }
   const body = el("tbody");
   const sources = areas.length && weeks.length ? sourceRow(areas.map((area) => scored[area.id])) : [];
   const months = monthMarks(weeks);
@@ -165,7 +175,7 @@ function portrait(areas, scored, weeks, onSelect) {
     }
     body.append(row);
   });
-  table.append(el("thead", {}, [headRow]), body);
+  table.append(cols, el("thead", {}, [headRow]), body);
   scroll.append(table);
   const port = el("div", { class: "cc-port" }, [scroll]);
   if (areas.length > 5) port.append(el("div", { class: "cc-hint", text: "Swipe sideways to see every area." }));
