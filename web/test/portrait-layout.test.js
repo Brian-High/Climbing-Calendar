@@ -38,6 +38,8 @@ test("portrait area titles rotate and clamp without mid-word breaks", () => {
 test("portrait week column keeps padding against the current-week marker", () => {
   assert.match(css, /\.cc-ptable \.cc-pweek \{[^}]*padding:\s*0 8px 0 3px/);
   assert.match(css, /\.cc-ptable thead th\.cc-pweek \{[^}]*z-index:\s*5/);
+  assert.match(css, /\.cc-ptable thead th\.cc-pweek \{[^}]*box-shadow:\s*1px 0 0 #111827/);
+  assert.doesNotMatch(css, /\.cc-ptable thead th\.cc-pweek \{[^}]*box-shadow:\s*8px 0 0/);
   assert.match(tableJs, /const PORTRAIT_WEEK_COL = 72;/);
 });
 

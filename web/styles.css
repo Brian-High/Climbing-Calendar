@@ -271,12 +271,12 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   line-clamp: 2;
   overflow: hidden;
   box-sizing: border-box;
-  width: 64px;
-  max-height: 2.3em;
-  margin: 0 0 6px 8px;
+  width: 62px;
+  max-height: 2.2em;
+  margin: 0 0 6px 9px;
   color: #e5e7eb;
-  font-size: 8px;
-  line-height: 1.12;
+  font-size: 7.5px;
+  line-height: 1.08;
   text-align: left;
   white-space: normal;
   overflow-wrap: normal;
@@ -289,7 +289,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   position: sticky; left: 0; z-index: 5; background: #111827;
   height: 78px;
   padding: 0 8px 0 3px;
-  box-shadow: 8px 0 0 #111827;
+  box-shadow: 1px 0 0 #111827;
 }
 .cc-pcell { height: 13px; border-bottom: 1px solid #111827; border-right: 1px solid #111827; }
 .cc-pstart .cc-pweek { box-shadow: inset -3px 0 0 #f43f5e; color: #f8fafc; font-weight: 600; }
