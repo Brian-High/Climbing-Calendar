@@ -13,16 +13,17 @@ test("portrait area columns stay a uniform compact width", () => {
   assert.match(tableJs, /class: "cc-parea-col"/);
 });
 
-test("about eight portrait area columns fit a 390px phone", () => {
-  const week = 72;
+test("about nine portrait area columns fit a 390px phone", () => {
+  const week = 48;
   const area = 33;
   const appPad = 16 * 2;
   const wrapPad = 6 * 2;
   const available = 390 - appPad - wrapPad;
-  assert.equal(week + area * 8, 336);
-  assert.ok(week + area * 8 <= available);
-  assert.match(tableJs, /const PORTRAIT_WEEK_COL = 72;/);
-  assert.match(css, /\.cc-ptable col\.cc-pweek-col \{ width: 72px; \}/);
+  assert.equal(week + area * 9, 345);
+  assert.ok(week + area * 9 <= available);
+  assert.match(tableJs, /const PORTRAIT_WEEK_COL = 48;/);
+  assert.match(css, /\.cc-ptable col\.cc-pweek-col \{ width: 48px; \}/);
+  assert.match(tableJs, /areas\.length > 9/);
 });
 
 test("portrait area titles rotate and clamp without mid-word breaks", () => {
@@ -35,12 +36,13 @@ test("portrait area titles rotate and clamp without mid-word breaks", () => {
   assert.doesNotMatch(css, /\.cc-ptable thead th \{[^}]*overflow-wrap:\s*anywhere/);
 });
 
-test("portrait week column keeps padding against the current-week marker", () => {
-  assert.match(css, /\.cc-ptable \.cc-pweek \{[^}]*padding:\s*0 8px 0 3px/);
+test("portrait week column stays slim and keeps padding against the current-week marker", () => {
+  assert.match(css, /\.cc-ptable \.cc-pweek \{[^}]*width:\s*48px/);
+  assert.match(css, /\.cc-ptable \.cc-pweek \{[^}]*padding:\s*0 5px 0 1px/);
   assert.match(css, /\.cc-ptable thead th\.cc-pweek \{[^}]*z-index:\s*5/);
   assert.match(css, /\.cc-ptable thead th\.cc-pweek \{[^}]*box-shadow:\s*1px 0 0 #111827/);
   assert.doesNotMatch(css, /\.cc-ptable thead th\.cc-pweek \{[^}]*box-shadow:\s*8px 0 0/);
-  assert.match(tableJs, /const PORTRAIT_WEEK_COL = 72;/);
+  assert.match(tableJs, /const PORTRAIT_WEEK_COL = 48;/);
 });
 
 test("portrait calendar rows are slightly thinner than 16px", () => {
