@@ -578,24 +578,15 @@ function paint() {
   if (focusArea && rows.some((area) => area.id === focusArea.id)) {
     rows = [focusArea, ...rows.filter((area) => area.id !== focusArea.id)];
   }
+  let cityAnswer = "";
   if (!focus && state.cityBlock) {
-    const city = {
-      id: "city-focus",
-      name: shortPlace(home.label),
-      region: home.label,
-      state: "",
-      lat: home.lat,
-      lon: home.lon,
-      types: [],
-      peak_months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
-      distance_mi: 0,
-    };
-    profiles[city.id] = state.cityBlock.climate;
-    scored[city.id] = scoreWeeks(
+    const cityScored = scoreWeeks(
       state.cityBlock.climate,
       weeklySeries(state.cityBlock.climate, weeks, state.cityBlock.forecast, state.cityBlock.seasonal),
     );
-    rows = [city, ...rows];
+    if (cityScored.length) {
+      cityAnswer = weatherAnswer(shortPlace(home.label), cityScored[0].week.high_f, cityScored[0].band);
+    }
   }
 
   const showCrags = coverage.show_chart;
@@ -605,21 +596,39 @@ function paint() {
     button.setAttribute("aria-pressed", button.dataset.sort === state.sort ? "true" : "false");
   }
   if (!showCrags && !state.cityBlock) return;
-  const displayRows = showCrags ? rows : rows.filter((area) => area.id === "city-focus");
+  const displayRows = showCrags ? rows : [];
 
   const pickLabel = state.sort === "Trip" ? "Best next week, drive included" : state.sort === "Near" ? "Closest areas" : "Best next week";
-  const cragRows = displayRows.filter((area) => area.id !== "city-focus");
-  renderPicks(cragRows, scored, showCrags && state.sort !== "A–Z" ? pickLabel : "");
+  renderPicks(displayRows, scored, showCrags && state.sort !== "A–Z" ? pickLabel : "");
   const answer = document.querySelector("#answer");
-  const city = displayRows.find((area) => area.id === "city-focus");
-  const subject = focusArea && scored[focusArea.id] ? focusArea : city;
-  answer.textContent = subject ? weatherAnswer(subject.name, scored[subject.id][0].week.high_f, scored[subject.id][0].band) : "";
+  if (focusArea && scored[focusArea.id]) {
+    const week = scored[focusArea.id][0];
+    answer.textContent = weatherAnswer(focusArea.name, week.week.high_f, week.band);
+  } else {
+    answer.textContent = cityAnswer;
+  }
   const table = document.querySelector("#table");
-  table.replaceChildren(buildCalendar(displayRows, scored, weeks, (tip) => {
-    const detail = document.querySelector("#cell-detail");
-    if (detail) detail.textContent = tip;
-  }));
-  renderDetails(displayRows, profiles, scored);
+  const details = document.querySelector("#area-details");
+  const cellDetail = document.querySelector("#cell-detail");
+  if (displayRows.length) {
+    table.hidden = false;
+    if (details) details.hidden = false;
+    if (cellDetail) cellDetail.hidden = false;
+    table.replaceChildren(buildCalendar(displayRows, scored, weeks, (tip) => {
+      if (cellDetail) cellDetail.textContent = tip;
+    }));
+    renderDetails(displayRows, profiles, scored);
+  } else {
+    table.replaceChildren();
+    table.hidden = true;
+    if (details) details.hidden = true;
+    const detailTable = document.querySelector("#detail-table");
+    if (detailTable) detailTable.replaceChildren();
+    if (cellDetail) {
+      cellDetail.textContent = "";
+      cellDetail.hidden = true;
+    }
+  }
 }
 
 function renderCoverage(coverage, mount) {

@@ -7,10 +7,22 @@ const tableJs = readFileSync(new URL("../js/table.js", import.meta.url), "utf8")
 
 test("portrait area columns stay a uniform compact width", () => {
   assert.match(css, /\.cc-ptable \{[^}]*table-layout:\s*fixed/);
-  assert.match(css, /\.cc-ptable col\.cc-parea-col \{ width: 50px; \}/);
-  assert.match(css, /\.cc-ptable td \{ width: 50px; min-width: 50px; max-width: 50px; \}/);
-  assert.match(tableJs, /const PORTRAIT_AREA_COL = 50;/);
+  assert.match(css, /\.cc-ptable col\.cc-parea-col \{ width: 33px; \}/);
+  assert.match(css, /\.cc-ptable td \{ width: 33px; min-width: 33px; max-width: 33px; \}/);
+  assert.match(tableJs, /const PORTRAIT_AREA_COL = 33;/);
   assert.match(tableJs, /class: "cc-parea-col"/);
+});
+
+test("about eight portrait area columns fit a 390px phone", () => {
+  const week = 72;
+  const area = 33;
+  const appPad = 16 * 2;
+  const wrapPad = 6 * 2;
+  const available = 390 - appPad - wrapPad;
+  assert.equal(week + area * 8, 336);
+  assert.ok(week + area * 8 <= available);
+  assert.match(tableJs, /const PORTRAIT_WEEK_COL = 72;/);
+  assert.match(css, /\.cc-ptable col\.cc-pweek-col \{ width: 72px; \}/);
 });
 
 test("portrait area titles rotate and clamp without mid-word breaks", () => {
@@ -18,14 +30,20 @@ test("portrait area titles rotate and clamp without mid-word breaks", () => {
   assert.match(css, /-webkit-line-clamp:\s*2/);
   assert.match(css, /overflow-wrap:\s*normal/);
   assert.match(css, /word-break:\s*normal/);
+  assert.match(css, /\.cc-pscroll \{[^}]*padding:\s*6px 42px 0 0/);
   assert.match(tableJs, /class: "cc-parea"/);
   assert.doesNotMatch(css, /\.cc-ptable thead th \{[^}]*overflow-wrap:\s*anywhere/);
 });
 
 test("portrait week column keeps padding against the current-week marker", () => {
-  assert.match(css, /\.cc-ptable \.cc-pweek \{[^}]*padding:\s*0 10px 0 4px/);
+  assert.match(css, /\.cc-ptable \.cc-pweek \{[^}]*padding:\s*0 8px 0 3px/);
   assert.match(css, /\.cc-ptable thead th\.cc-pweek \{[^}]*z-index:\s*5/);
-  assert.match(tableJs, /const PORTRAIT_WEEK_COL = 78;/);
+  assert.match(tableJs, /const PORTRAIT_WEEK_COL = 72;/);
+});
+
+test("portrait calendar rows are slightly thinner than 16px", () => {
+  assert.match(css, /\.cc-pcell \{ height: 13px;/);
+  assert.match(css, /\.cc-ptable \.cc-pweek \{[^}]*line-height:\s*13px/);
 });
 
 test("portrait calendar scrolls with the page instead of an inner vertical box", () => {

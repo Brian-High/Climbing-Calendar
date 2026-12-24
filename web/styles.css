@@ -122,6 +122,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   border-color: #86efac;
 }
 .pills, .quiet-row, .seg, .check-grid, .month-grid { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.seg[hidden], .details[hidden], .cell-detail[hidden], #table[hidden] { display: none; }
 .quiet-row { margin-top: 0.8rem; }
 .form-error, .warn {
   color: #fecaca;
@@ -228,8 +229,8 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .cc-table, .cc-ptable { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 11px; }
 .cc-ptable { table-layout: fixed; width: max-content; }
 .cc-table th, .cc-table td, .cc-ptable th, .cc-ptable td { padding: 0; font-weight: 400; }
-.cc-ptable col.cc-pweek-col { width: 78px; }
-.cc-ptable col.cc-parea-col { width: 50px; }
+.cc-ptable col.cc-pweek-col { width: 72px; }
+.cc-ptable col.cc-parea-col { width: 33px; }
 .cc-name {
   position: sticky; left: 0; z-index: 2; background: #111827; width: 124px; min-width: 124px; max-width: 124px;
   text-align: right; padding-right: 6px; color: #e5e7eb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -248,9 +249,9 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .cc-hint { font-size: 10px; color: #94a3b8; text-align: center; margin-top: 4px; }
 .cc-ptable .cc-pweek {
   position: sticky; left: 0; z-index: 2; background: #111827;
-  width: 78px; min-width: 78px; max-width: 78px;
-  text-align: right; padding: 0 10px 0 4px; color: #cbd5e1; font-size: 10px;
-  line-height: 16px; white-space: nowrap;
+  width: 72px; min-width: 72px; max-width: 72px;
+  text-align: right; padding: 0 8px 0 3px; color: #cbd5e1; font-size: 10px;
+  line-height: 13px; white-space: nowrap;
 }
 .cc-ptable thead {
   position: sticky; top: 0; z-index: 3; background: #111827;
@@ -260,9 +261,9 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   vertical-align: bottom; height: 78px; padding: 0; overflow: visible;
 }
 .cc-ptable thead th:not(.cc-pweek) {
-  width: 50px; min-width: 50px; max-width: 50px;
+  width: 33px; min-width: 33px; max-width: 33px;
 }
-.cc-ptable td { width: 50px; min-width: 50px; max-width: 50px; }
+.cc-ptable td { width: 33px; min-width: 33px; max-width: 33px; }
 .cc-parea {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -270,12 +271,12 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   line-clamp: 2;
   overflow: hidden;
   box-sizing: border-box;
-  width: 76px;
-  max-height: 2.4em;
-  margin: 0 0 8px 12px;
+  width: 64px;
+  max-height: 2.3em;
+  margin: 0 0 6px 8px;
   color: #e5e7eb;
-  font-size: 9px;
-  line-height: 1.15;
+  font-size: 8px;
+  line-height: 1.12;
   text-align: left;
   white-space: normal;
   overflow-wrap: normal;
@@ -287,10 +288,10 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .cc-ptable thead th.cc-pweek {
   position: sticky; left: 0; z-index: 5; background: #111827;
   height: 78px;
-  padding: 0 10px 0 4px;
+  padding: 0 8px 0 3px;
   box-shadow: 8px 0 0 #111827;
 }
-.cc-pcell { height: 16px; border-bottom: 1px solid #111827; border-right: 1px solid #111827; }
+.cc-pcell { height: 13px; border-bottom: 1px solid #111827; border-right: 1px solid #111827; }
 .cc-pstart .cc-pweek { box-shadow: inset -3px 0 0 #f43f5e; color: #f8fafc; font-weight: 600; }
 .cc-pstart .cc-pcell { border-top: 2px solid #f43f5e; }
 .cc-pmonth .cc-pcell, .cc-pmonth .cc-pweek { border-top: 1px solid #334155; }
