@@ -507,7 +507,7 @@ def empty_figure(message: str) -> go.Figure:
 def source_legend(palette: str = DEFAULT_PALETTE) -> str:
     return (
         (
-            "Blue cold → green right → yellow-green → muted rust hot, centered on that area’s optimal. "
+            "Blue cold → green ideal → yellow-green → muted rust hot, centered on that area’s optimal. "
             "Color is temperature only. "
             "Bottom strip: amber = 16-day forecast, sky = seasonal, gray = climate normal."
             )

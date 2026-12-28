@@ -124,3 +124,15 @@ test("the mobile filters become a bottom sheet that cannot overflow the screen",
   assert.doesNotMatch(sheet, /position:\s*absolute/);
   assert.match(mobile, /\.panel-head \.icon-btn \{ width: 44px; height: 44px; \}/);
 });
+
+test("the Python legend copy says ideal, not right", () => {
+  const calendarPy = readFileSync(new URL("../../src/calendar.py", import.meta.url), "utf8");
+  const appPy = readFileSync(new URL("../../app.py", import.meta.url), "utf8");
+  const coveragePy = readFileSync(new URL("../../src/coverage.py", import.meta.url), "utf8");
+  for (const body of [calendarPy, appPy, coveragePy]) {
+    assert.doesNotMatch(body, /in the pocket/i);
+    assert.doesNotMatch(body, /rock right/i);
+    assert.doesNotMatch(body, /green right/i);
+  }
+  assert.match(calendarPy, /Blue cold → green ideal/);
+});
