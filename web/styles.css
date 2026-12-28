@@ -418,7 +418,7 @@ input, select { background: none; border: 0; }
 }
 .scale-ticks {
   display: flex;
-  justify-content: space-between;
+  justify-content: center;
   padding: 0 2.6rem;
   color: var(--ink-3);
   font-size: 0.625rem;
@@ -527,10 +527,11 @@ input, select { background: none; border: 0; }
 .place-actions { display: flex; align-items: center; gap: 0.5rem; flex: none; }
 
 .control-bar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(14rem, 24rem);
   align-items: center;
-  gap: 0.75rem 1.1rem;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
   margin: var(--sp-4) 0 0;
 }
 .seg {
@@ -565,37 +566,127 @@ input, select { background: none; border: 0; }
   text-transform: uppercase;
 }
 
+/* Distance: a labelled row with a full-width log-scale slider. */
 .distance {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.32rem 0.85rem 0.32rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  align-self: center;
+  padding: 0.45rem 0.95rem 0.4rem;
   border: 1px solid var(--line);
-  border-radius: var(--r-pill);
+  border-radius: var(--r-lg);
   background: rgba(17, 25, 37, 0.8);
-  color: var(--ink-2);
-  font-size: var(--fs-sm);
-  white-space: nowrap;
 }
-.distance input[type="range"] {
-  width: clamp(6rem, 16vw, 11rem);
-  height: 20px;
-  accent-color: var(--accent);
-  cursor: pointer;
+.distance-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.distance-label {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
 }
 .distance output {
-  min-width: 3.4rem;
   color: var(--ink-0);
   font-size: var(--fs-sm);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  white-space: nowrap;
 }
-.distance output span { color: var(--ink-3); font-size: var(--fs-xs); }
+.distance output span { color: var(--ink-3); font-size: var(--fs-xs); font-weight: 500; }
+.distance-track {
+  --thumb: 24px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  min-width: 0;
+}
+.distance-track::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: rgba(148, 163, 184, 0.2);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+  transform: translateY(-50%);
+}
+.distance-fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: linear-gradient(90deg, rgba(110, 231, 183, 0.45), var(--accent));
+  transform: translateY(-50%);
+  width: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--p, 0));
+}
+.distance-track input[type="range"] {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.distance-track input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  background: transparent;
+}
+.distance-track input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((6px - var(--thumb)) / 2);
+  border: 2px solid #06231a;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 35%, #c4fbe3, var(--accent) 62%, #35c795);
+  box-shadow: 0 0 0 1px rgba(110, 231, 183, 0.55), 0 6px 14px -7px rgba(0, 0, 0, 0.95);
+}
+.distance-track input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: transparent;
+}
+.distance-track input[type="range"]::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 2px solid #06231a;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 35%, #c4fbe3, var(--accent) 62%, #35c795);
+  box-shadow: 0 0 0 1px rgba(110, 231, 183, 0.55), 0 6px 14px -7px rgba(0, 0, 0, 0.95);
+}
+.distance-track input[type="range"]:focus-visible { box-shadow: none; }
+.distance-track input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-line), 0 6px 14px -7px rgba(0, 0, 0, 0.95);
+}
+.distance-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ink-3);
+  font-size: 0.625rem;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
 
 .filters { position: relative; }
 .filters > summary {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.45rem;
   min-height: 40px;
   padding: 0 0.95rem;
@@ -607,6 +698,7 @@ input, select { background: none; border: 0; }
   font-weight: 500;
   list-style: none;
   cursor: pointer;
+  white-space: nowrap;
 }
 .filters > summary::-webkit-details-marker { display: none; }
 .filters > summary::after {
@@ -619,18 +711,35 @@ input, select { background: none; border: 0; }
   opacity: 0.55;
 }
 .filters[open] > summary { border-color: var(--accent-line); color: var(--accent); }
-.filters .panel {
+.filters-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.625rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.panel-wrap {
   position: absolute;
   right: 0;
+  top: calc(100% + 0.5rem);
   z-index: 15;
   width: min(23rem, 86vw);
-  margin-top: 0.5rem;
+}
+.filters .panel {
   padding: 1rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   background: #0e1520;
   box-shadow: var(--shadow-2);
 }
+.panel-head { display: none; }
 .panel-field { margin-bottom: 0.9rem; }
 .panel-field:last-child { margin-bottom: 0; }
 .panel-field > label,
@@ -667,8 +776,7 @@ input, select { background: none; border: 0; }
   color: var(--ink-1);
   font-size: var(--fs-sm);
   cursor: pointer;
-}
-.checks label:has(input:checked) {
+}.checks label:has(input:checked) {
   border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent);
@@ -777,8 +885,9 @@ input, select { background: none; border: 0; }
 }
 .pick-now {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.3rem 0.4rem;
   color: var(--ink-1);
   font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
@@ -791,20 +900,73 @@ input, select { background: none; border: 0; }
   color: var(--ink-3);
   font-size: var(--fs-xs);
 }
-.pick-meter {
-  position: relative;
-  height: 4px;
-  margin-top: 0.15rem;
-  border-radius: var(--r-pill);
-  background: rgba(148, 163, 184, 0.14);
-  overflow: hidden;
+
+/* Temperature range bar: the area's cold-to-hot window, its ideal stretch
+   marked, and a pin where next week's forecast high lands. */
+.tempbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0.1rem 0 0.15rem;
 }
-.pick-meter span {
-  position: absolute;
-  inset: 0 auto 0 0;
+.tempbar-track {
+  position: relative;
+  height: 14px;
   border-radius: var(--r-pill);
-  background: var(--accent);
-  opacity: 0.9;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07) inset, 0 1px 2px rgba(0, 0, 0, 0.5) inset;
+}
+.tempbar-ideal {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1.5px rgba(248, 250, 252, 0.72), 0 0 10px -2px rgba(248, 250, 252, 0.35);
+  background: rgba(248, 250, 252, 0.06);
+  pointer-events: none;
+}
+.tempbar-mark {
+  position: absolute;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.tempbar-mark::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -9px;
+  bottom: -9px;
+  width: 2px;
+  border-radius: 2px;
+  background: #f8fafc;
+  box-shadow: 0 0 0 1px rgba(3, 6, 11, 0.85), 0 0 6px rgba(248, 250, 252, 0.55);
+  transform: translateX(-50%);
+}
+.tempbar-ends {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 1em;
+  color: var(--ink-3);
+  font-size: 0.625rem;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.tempbar-end { white-space: nowrap; }
+.tempbar-ideal-label {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 0.35rem;
+  background: linear-gradient(180deg, transparent, rgba(17, 25, 37, 0.9));
+  color: var(--ink-2);
+  white-space: nowrap;
 }
 .dot {
   display: inline-block;
@@ -928,10 +1090,13 @@ input, select { background: none; border: 0; }
 .cc-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
 .cc-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   font-size: var(--fs-xs);
 }
+.cc-table col.cc-name-col { width: 132px; }
+.cc-table col.cc-week-col { width: auto; }
 .cc-table th, .cc-table td { padding: 0; font-weight: 400; }
 
 .cc-table thead th {
@@ -982,7 +1147,6 @@ input, select { background: none; border: 0; }
 
 .cc-cell {
   height: 14px;
-  border-bottom: 3px solid transparent;
   border-radius: 2px;
   transition: filter 0.12s var(--ease), transform 0.12s var(--ease);
 }
@@ -1101,7 +1265,7 @@ input, select { background: none; border: 0; }
 }
 .cc-pcell {
   height: 13px;
-  border-bottom: 1px solid var(--cal-surface);
+  border-bottom: 0;
   border-right: 1px solid var(--cal-surface);
 }
 .cc-ptable td:hover .cc-pcell { filter: brightness(1.4) saturate(1.1); }
@@ -1109,7 +1273,9 @@ input, select { background: none; border: 0; }
 .cc-ptable td:focus-visible .cc-pcell { box-shadow: 0 0 0 2px var(--ink-0); }
 .cc-pstart .cc-pweek { box-shadow: inset -3px 0 0 var(--hot); color: var(--ink-0); font-weight: 600; }
 .cc-pstart .cc-pcell { border-top: 2px solid var(--hot); }
-.cc-pmonth .cc-pcell, .cc-pmonth .cc-pweek { border-top: 1px solid rgba(148, 163, 184, 0.22); }
+/* Week rows run together; only a month boundary gets a hairline. */
+.cc-pmonth .cc-pcell { border-top: 1px solid rgba(148, 163, 184, 0.28); }
+.cc-pmonth .cc-pweek { box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.28); }
 .cc-pdot {
   display: inline-block;
   width: 6px;
@@ -1329,7 +1495,6 @@ select.text-input { appearance: none; padding-right: 1.8rem; background-image: l
   .place-actions { width: 100%; }
   .picks { grid-template-columns: 1fr; }
 }
-
 @media (max-width: 720px) {
   :root { --head-h: 58px; }
   .brand-sub { display: none; }
@@ -1379,23 +1544,88 @@ select.text-input { appearance: none; padding-right: 1.8rem; background-image: l
   .cal-note { display: none; }
   .cal-foot { gap: 0.35rem 0.75rem; margin-top: 0.6rem; padding-top: 0.6rem; }
   .cc-keys { font-size: 0.6875rem; gap: 0.25rem 0.7rem; }
-  .control-bar { gap: 0.5rem; }
-  .control-bar .seg { width: 100%; justify-content: space-between; }
-  .seg button { flex: 1 1 0; padding: 0.42rem 0.3rem; text-align: center; }
-  .seg-label { display: none; }
-  .distance { flex: 1 1 auto; }
-  .filters > summary { min-height: 38px; }
-  .filters .panel {
-    position: absolute;
-    left: 0;
-    right: auto;
-    width: min(21rem, calc(100vw - 1.8rem));
-    max-width: calc(100vw - 1.8rem);
-    top: 100%;
-    margin-top: 0.5rem;
-    max-height: min(28rem, 68vh);
-    overflow: auto;
+  .control-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
   }
+  .control-bar .seg { flex: 1 1 100%; width: 100%; justify-content: space-between; }
+  .seg button { flex: 1 1 0; padding: 0.55rem 0.3rem; text-align: center; min-height: 40px; }
+  .seg-label { display: none; }
+  .distance { flex: 1 1 100%; width: 100%; padding: 0.6rem 0.9rem 0.5rem; }
+  .distance-track { --thumb: 30px; height: 40px; }
+  .distance-track input[type="range"] { height: 40px; }
+  .distance-label { font-size: 0.6875rem; }
+  .distance output { font-size: var(--fs-md); }
+  .filters > summary { min-height: 42px; padding: 0 1.05rem; }
+
+  /* Filters become a bottom sheet on phones: a real scrim, one column of
+     full-width fields, and a 44px close target. */
+  .filters .panel-wrap {
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    width: auto;
+    margin: 0;
+  }
+  .filters:not([open]) .panel-wrap { display: none; }
+  .filters .panel-wrap::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgba(3, 6, 11, 0.62);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    animation: fade 0.16s var(--ease);
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.35rem;
+    padding-bottom: 0.7rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .panel-title {
+    color: var(--ink-0);
+    font-size: var(--fs-md);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .panel-head .icon-btn { width: 44px; height: 44px; }
+  .filters .panel {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    max-height: 88vh;
+    overflow: auto;
+    padding: 1rem 1rem calc(1.2rem + env(safe-area-inset-bottom));
+    border: 0;
+    border-top: 1px solid var(--line-strong);
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    background: #0d141e;
+    animation: rise 0.2s var(--ease);
+  }
+  .filters .panel-field { margin-bottom: 1.1rem; }
+  .filters .text-input { min-height: 44px; font-size: var(--fs-base); }
+  /* An even three-across grid, so the pills line up instead of ragging. */
+  .filters .checks {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+  .filters .checks label {
+    justify-content: center;
+    min-height: 42px;
+    padding: 0.3rem 0.45rem;
+    font-size: var(--fs-sm);
+    white-space: nowrap;
+  }
+  .filters .checks input { width: 15px; height: 15px; flex: none; }
   .place-bar h1 { font-size: clamp(1.5rem, 7vw, 1.9rem); }
   .picks {
     display: flex;

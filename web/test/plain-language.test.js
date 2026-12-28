@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { bandTitle, sourceLabel } from "../js/coverage.js";
+import { bandStatus, bandTitle, idealDelta, sourceLabel, weatherAnswer } from "../js/coverage.js";
 import { addDays, formatRange, weekStarts } from "../js/dates.js";
 
 const appJs = readFileSync(new URL("../app.js", import.meta.url), "utf8");
@@ -41,14 +41,48 @@ test("the ideal high carries its unit on the value, and miles are whole numbers"
 });
 
 test("bands and sources read as plain language", () => {
-  assert.equal(bandTitle("right"), "In the pocket");
-  assert.equal(bandTitle("cool"), "A bit cold");
-  assert.equal(bandTitle("warm"), "A bit warm");
+  assert.equal(bandTitle("ideal"), "Ideal");
+  assert.equal(bandTitle("cool"), "Cool");
+  assert.equal(bandTitle("warm"), "Warm");
   assert.equal(bandTitle("cold"), "Cold");
   assert.equal(bandTitle("hot"), "Hot");
   assert.equal(sourceLabel("climate"), "Local climate");
   assert.equal(sourceLabel("synthetic"), "Estimated");
   assert.equal(sourceLabel("nonsense"), "Estimated");
+});
+
+test("the page title and description drop the old wording", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /in the pocket/i);
+  assert.doesNotMatch(html, /rock right/i);
+  assert.match(html, /when is the rock best/i);
+});
+
+test("neither the JS nor the stylesheet keeps the retired wording", () => {
+  for (const body of [appJs, calendarJs, css]) {
+    assert.doesNotMatch(body, /in the pocket/i);
+    assert.doesNotMatch(body, /["'>]right["'<]/);
+  }
+  assert.match(appJs, /Green weeks are ideal/);
+  assert.equal(weatherAnswer("Red Rocks", 68.4, "ideal"), "Red Rocks · this week · 68° high · ideal");
+});
+
+test("a status carries its distance from the ideal in whole degrees", () => {
+  assert.equal(idealDelta(58, 65), "7° below ideal");
+  assert.equal(idealDelta(68, 65), "3° above ideal");
+  assert.equal(idealDelta(65, 65), "");
+  assert.equal(bandStatus("cold", 58, 65), "Cold · 7° below ideal");
+  assert.equal(bandStatus("ideal", 65, 65), "Ideal");
+  assert.equal(bandStatus("ideal", 67, 65), "2° above ideal");
+  assert.equal(bandStatus("warm", 68, 65), "Warm · 3° above ideal");
+  assert.equal(
+    weatherAnswer("Red Rocks", 58, "cold", 65),
+    "Red Rocks · this week · 58° high · cold, 7° below ideal",
+  );
+  assert.equal(
+    weatherAnswer("Red Rocks", 65, "ideal", 65),
+    "Red Rocks · this week · 65° high · ideal",
+  );
 });
 
 test("the mobile header gives search its own full-width row", () => {
@@ -75,11 +109,18 @@ test("the header placeholder fits the mobile field", () => {
   assert.ok(!appJs.includes('placeholder: "Red Rocks or Las Vegas"'));
 });
 
-test("the mobile filters panel opens inside the viewport", () => {
+test("the mobile filters become a bottom sheet that cannot overflow the screen", () => {
   const mobile = css.slice(css.indexOf("@media (max-width: 720px)"));
-  const start = mobile.indexOf(".filters .panel");
+  const start = mobile.indexOf(".filters .panel-wrap");
   const block = mobile.slice(start, mobile.indexOf("}", start));
-  assert.match(block, /left:\s*0/);
-  assert.doesNotMatch(block, /left:\s*auto/);
-  assert.match(block, /max-width:\s*calc\(100vw/);
+  assert.match(block, /position:\s*fixed/);
+  assert.match(block, /inset:\s*0/);
+  assert.match(block, /flex-direction:\s*column/);
+  assert.match(block, /justify-content:\s*flex-end/);
+  assert.match(mobile, /\.filters:not\(\[open\]\) \.panel-wrap \{ display: none; \}/);
+  const sheet = mobile.slice(mobile.indexOf(".filters .panel {"), mobile.indexOf("}", mobile.indexOf(".filters .panel {")));
+  assert.match(sheet, /width:\s*100%/);
+  assert.match(sheet, /border-radius:\s*var\(--r-xl\) var\(--r-xl\) 0 0/);
+  assert.doesNotMatch(sheet, /position:\s*absolute/);
+  assert.match(mobile, /\.panel-head \.icon-btn \{ width: 44px; height: 44px; \}/);
 });

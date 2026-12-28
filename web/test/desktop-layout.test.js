@@ -41,3 +41,20 @@ test("desktop cells stay compact rows with rounded swatches", () => {
   assert.match(cell, /border-radius:/);
   assert.match(css, /\.cc-table tbody th\.cc-name \{ height: 17px; \}/);
 });
+
+test("every desktop week column is exactly the same width", () => {
+  /* A fixed table layout plus a colgroup is the only way CSS guarantees the
+     columns match: auto layout hands leftover space to the first column. */
+  assert.match(css, /\.cc-table \{[^}]*table-layout:\s*fixed/);
+  assert.match(css, /\.cc-table col\.cc-name-col \{ width: 132px; \}/);
+  assert.match(css, /\.cc-table col\.cc-week-col \{ width: auto; \}/);
+  assert.match(calendarJs, /el\("colgroup"\)/);
+  assert.match(calendarJs, /el\("col", \{ class: "cc-name-col" \}\)/);
+  assert.match(calendarJs, /el\("col", \{ class: "cc-week-col" \}\)/);
+  assert.match(calendarJs, /table\.append\(cols, head, body\)/);
+});
+
+test("desktop cells have no per-cell border that could offset the columns", () => {
+  const cell = rule(".cc-cell");
+  assert.doesNotMatch(cell, /border-(bottom|left|right|top):/);
+});

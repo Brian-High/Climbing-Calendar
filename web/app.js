@@ -1,8 +1,9 @@
 import { ALBUQUERQUE, CLIMBING_TYPES, attachDistances, filterAreas, overlapMessage, findOverlappingArea, styleOffsetForTypes, US_CENTER, withFocus } from "./js/areas.js";
 import { bandDot, buildCalendar } from "./js/calendar.js";
 import { BAND_COLOR, scaleColor, YELLOW_GREEN } from "./js/colors.js";
-import { assessCoverage, bandTitle, sourceLabel, weatherAnswer } from "./js/coverage.js";
+import { assessCoverage, bandStatus, sourceLabel, weatherAnswer } from "./js/coverage.js";
 import { MONTH_NAMES, formatDay, todayISO, weekStarts } from "./js/dates.js";
+import { DEFAULT_DISTANCE, DISTANCE_MAX, DISTANCE_MIN, DISTANCE_STOPS, formatMiles, milesForPosition, positionForMiles, positionPercent } from "./js/distance.js";
 import { clear, el } from "./js/dom.js";
 import { brandMark, icon } from "./js/icons.js";
 import { FEATURED_AREAS, matchArea } from "./js/lookup.js";
@@ -12,6 +13,7 @@ import { fetchCityClimate, fetchForecast, fetchSeasonal, lookupHits, reverseGeoc
 import { nextWeekAbsIndex, optimalPlusDistance, scoreWeeks } from "./js/scoring.js";
 import { pyRound } from "./js/stats.js";
 import { suggestionsFor, cityLabel, cleanSaved } from "./js/suggestions.js";
+import { temperatureBar } from "./js/tempbar.js";
 import { profileForArea, syntheticClimate, weeklySeries } from "./js/weather.js";
 
 const LOCATION_KEY = "cwc-location";
@@ -21,7 +23,6 @@ const CITY_KEY = "cwc-city-weather";
 const SORTS = ["Temperature", "Trip", "Near", "A–Z"];
 const ISSUE_URL = "https://github.com/Brian-High/Climbing-Calendar/issues/new";
 const SORT_HELP = "Temperature ranks areas by how close next week’s temperature is to each area’s ideal. Trip uses next week’s temperature, plus 0.5σ of penalty at the max-distance slider. Near orders areas by drive distance, closest first. A–Z orders areas alphabetically.";
-const BAND_LABEL = { right: "In the pocket", cold: "Cold", cool: "Cool", warm: "Warm", hot: "Hot" };
 
 const COMFORT = [
   ["Match the climbing type", null],
@@ -48,7 +49,7 @@ const state = {
   focusId: null,
   near: null,
   sort: "Temperature",
-  maxDistance: 400,
+  maxDistance: DEFAULT_DISTANCE,
   types: ["sport", "trad", "boulder"],
   search: "",
   catalog: "merged",
@@ -106,6 +107,7 @@ function scaleMeter() {
       bar,
       el("span", { class: "scale-end", text: "hot" }),
     ]),
+    el("div", { class: "scale-ticks" }, [el("span", { text: "ideal" })]),
   ]);
 }
 
@@ -353,8 +355,8 @@ function showWelcome() {
   const find = el("div", { id: "find", class: "search-card" });
   const heroCopy = el("div", { class: "hero" }, [
     el("p", { class: "eyebrow", text: "Climbing weather · Western US" }),
-    el("h1", {}, [document.createTextNode("When is the "), el("em", { text: "rock" }), document.createTextNode(" right?")]),
-    el("p", { class: "lede", text: "A year of climbing weather for Western crags and the cities you drive from. Green weeks are in the pocket. Blue is cold, rust is hot." }),
+    el("h1", {}, [document.createTextNode("When is the "), el("em", { text: "rock" }), document.createTextNode(" best?")]),
+    el("p", { class: "lede", text: "A year of climbing weather for Western crags and the cities you drive from. Green weeks are ideal. Blue is cold, rust is hot." }),
     find,
     el("p", { id: "here-caption", class: "hint", text: "Allow location to open the calendar on your city.", hidden: !state.askHere }),
     el("div", { id: "form-error", class: "form-error", role: "alert", hidden: !state.error, text: state.error || "" }),
@@ -406,16 +408,7 @@ function showApp() {
     paint();
   });
 
-  const slider = el("input", { type: "range", min: "50", max: "1500", step: "25", value: String(state.maxDistance), id: "distance", "aria-label": "Maximum distance in miles" });
-  slider.addEventListener("input", () => {
-    state.maxDistance = Number(slider.value);
-    paint();
-  });
-  const distance = el("label", { class: "distance" }, [
-    el("span", { class: "distance-label", text: "Within" }),
-    slider,
-    el("output", { id: "distance-out", for: "distance" }, [document.createTextNode(String(state.maxDistance)), el("span", { text: " mi" })]),
-  ]);
+  const distance = distanceControl();
 
   root.replaceChildren(
     mountHeader({
@@ -454,6 +447,52 @@ function showApp() {
   paint();
 }
 
+/**
+ * The distance filter: a full-width row with a log-scale slider on its own
+ * line, a large thumb, and the value spelled out at the end.
+ */
+function distanceControl() {
+  const slider = el("input", {
+    type: "range",
+    min: "0",
+    max: String(DISTANCE_STOPS.length - 1),
+    step: "1",
+    value: String(positionForMiles(state.maxDistance)),
+    id: "distance",
+    "aria-label": "Maximum distance in miles",
+    "aria-valuetext": formatMiles(state.maxDistance),
+  });
+  const fill = el("span", { class: "distance-fill" });
+  const output = el("output", { id: "distance-out", for: "distance" }, [
+    document.createTextNode(String(state.maxDistance)),
+    el("span", { text: " mi" }),
+  ]);
+  const paintFill = () => {
+    fill.style.setProperty("--p", String(positionPercent(Number(slider.value)) / 100));
+  };
+  slider.addEventListener("input", () => {
+    const miles = milesForPosition(slider.value);
+    state.maxDistance = miles;
+    slider.setAttribute("aria-valuetext", formatMiles(miles));
+    output.firstChild.textContent = String(miles);
+    paintFill();
+    paint();
+  });
+  const track = el("div", { class: "distance-track" }, [fill, slider]);
+  paintFill();
+  return el("label", { class: "distance" }, [
+    el("div", { class: "distance-head" }, [
+      el("span", { class: "distance-label", text: "Within" }),
+      output,
+    ]),
+    track,
+    el("div", { class: "distance-ends", "aria-hidden": "true" }, [
+      el("span", { text: `${DISTANCE_MIN} mi` }),
+      el("span", { text: `${DISTANCE_MAX} mi` }),
+    ]),
+  ]);
+}
+
 function filtersPanel() {
   const home = el("input", { type: "text", class: "text-input", id: "home-filter", value: state.home ? state.home.label : "", placeholder: "Crag, city, or ZIP" });
   home.addEventListener("change", () => openQuery(home.value));
@@ -487,10 +526,51 @@ function filtersPanel() {
       search,
     ]),
   ]);
-  return el("details", { class: "filters", id: "filters" }, [
-    el("summary", {}, [icon("sliders", 16), el("span", { text: "Filters" })]),
-    panel,
+  const badge = el("span", { class: "filters-badge", id: "filters-badge", hidden: true });
+  const sheet = el("details", { class: "filters", id: "filters" }, [
+    el("summary", {}, [icon("sliders", 16), el("span", { text: "Filters" }), badge]),
+    el("div", { class: "panel-wrap" }, [
+      el("div", { class: "panel" }, [
+        el("div", { class: "panel-head" }, [
+          el("p", { class: "panel-title", text: "Filters" }),
+          el("button", { type: "button", class: "icon-btn panel-close", "aria-label": "Close filters" }, [icon("close", 16)]),
+        ]),
+        panel,
+      ]),
+    ]),
   ]);
+  const close = () => {
+    sheet.open = false;
+    sheet.classList.remove("is-open");
+    sheet.querySelector("summary").focus();
+  };
+  sheet.querySelector(".panel-close").addEventListener("click", close);
+  /* The panel-wrap doubles as the scrim on phones: a click that lands on it
+     rather than on the sheet body dismisses the sheet. */
+  sheet.querySelector(".panel-wrap").addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) close();
+  });
+  sheet.addEventListener("toggle", () => {
+    sheet.classList.toggle("is-open", sheet.open);
+    if (sheet.open) document.addEventListener("keydown", onFiltersKey);
+    else document.removeEventListener("keydown", onFiltersKey);
+  });
+  function onFiltersKey(event) {
+    if (event.key === "Escape") close();
+  }
+  return sheet;
+}
+
+/** Count the filters that are narrowing the list, so the closed button can say so. */
+function paintFilterBadge() {
+  const badge = document.querySelector("#filters-badge");
+  if (!badge) return;
+  const narrowed = [];
+  if (state.search.trim()) narrowed.push("search");
+  if (state.types.length && state.types.length < CLIMBING_TYPES.length) narrowed.push("types");
+  badge.hidden = narrowed.length === 0;
+  badge.textContent = narrowed.length ? String(narrowed.length) : "";
+  badge.title = narrowed.length ? `${narrowed.join(" and ")} narrowed` : "";
 }
 
 function changePlace() {
@@ -720,19 +800,22 @@ function paint() {
   }
   let cityAnswer = "";
   let cityBand = null;
+  let cityOpt = null;
   if (!focus && state.cityBlock) {
     const cityScored = scoreWeeks(
       state.cityBlock.climate,
       weeklySeries(state.cityBlock.climate, weeks, state.cityBlock.forecast, state.cityBlock.seasonal),
     );
     if (cityScored.length) {
-      cityAnswer = weatherAnswer(shortPlace(home.label), cityScored[0].week.high_f, cityScored[0].band);
+      cityAnswer = weatherAnswer(shortPlace(home.label), cityScored[0].week.high_f, cityScored[0].band, cityScored[0].t_opt_f);
       cityBand = cityScored[0].band;
+      cityOpt = cityScored[0].t_opt_f;
     }
   }
 
   const showCrags = coverage.show_chart;
   document.querySelector("#sort-bar").hidden = !showCrags;
+  paintFilterBadge();
   document.querySelector("#results").hidden = !showCrags && !state.cityBlock;
   for (const button of document.querySelectorAll("#sort-bar button")) {
     button.setAttribute("aria-pressed", button.dataset.sort === state.sort ? "true" : "false");
@@ -746,7 +829,7 @@ function paint() {
   let answerBand = null;
   if (focusArea && scored[focusArea.id]) {
     const week = scored[focusArea.id][0];
-    answer.textContent = weatherAnswer(focusArea.name, week.week.high_f, week.band);
+    answer.textContent = weatherAnswer(focusArea.name, week.week.high_f, week.band, week.t_opt_f);
     answerBand = week.band;
   } else {
     answer.textContent = cityAnswer;
@@ -824,11 +907,7 @@ function renderPicks(rows, scored, label) {
   ranked.forEach((area, position) => {
     const week = scored[area.id][index];
     const miles = area.distance_mi == null ? "—" : `${pyRound(area.distance_mi)} mi`;
-    const band = BAND_LABEL[week.band] || week.band;
-    const fit = Math.max(0.06, Math.min(1, week.score));
-    const meter = el("div", { class: "pick-meter", "aria-hidden": "true" }, [el("span")]);
-    meter.firstChild.style.width = `${Math.round(fit * 100)}%`;
-    meter.firstChild.style.background = BAND_COLOR[week.band] || "var(--accent)";
+    const status = bandStatus(week.band, week.week.high_f, week.t_opt_f);
     const card = el("button", { type: "button", class: "pick", "aria-label": `Open ${area.name}` }, [
       el("div", { class: "pick-top" }, [
         el("span", { class: "pick-index", text: String(position + 1).padStart(2, "0") }),
@@ -836,11 +915,11 @@ function renderPicks(rows, scored, label) {
       ]),
       el("div", { class: "pick-now" }, [
         bandDot(week.band),
-        el("span", { class: "band", text: band }),
+        el("span", { class: "band", text: status }),
         el("span", { text: `· ${pyRound(week.week.high_f)}° high` }),
         el("span", { text: `· ${miles}` }),
       ]),
-      meter,
+      temperatureBar({ band: week.band, highF: week.week.high_f, tOptF: week.t_opt_f, sigmaF: week.sigma_f }),
       el("div", { class: "pick-meta" }, [
         el("span", { text: area.region || area.state || "" }),
         el("span", { text: area.types.join(", ") }),
@@ -864,7 +943,7 @@ function renderDetails(rows, profiles, scored) {
   for (const area of rows) {
     const profile = profiles[area.id];
     const week = scored[area.id] && scored[area.id].length > 1 ? scored[area.id][1] : scored[area.id] && scored[area.id][0];
-    const fit = week ? bandTitle(week.band) : "—";
+    const fit = week ? bandStatus(week.band, week.week.high_f, week.t_opt_f) : "—";
     const values = [
       ["Area", area.name, "cell-name"],
       ["Region", area.region || area.state || "", ""],

@@ -70,3 +70,22 @@ test("the current-week marker sits on the date edge, not over the text", () => {
 test("no home-city reference column is rendered", () => {
   assert.doesNotMatch(calendarJs, /city-focus|home-city/);
 });
+
+test("portrait week rows run together, with a hairline only at month starts", () => {
+  const cell = css.slice(css.indexOf(".cc-pcell {"), css.indexOf("}", css.indexOf(".cc-pcell {")));
+  assert.match(cell, /border-bottom:\s*0/);
+  assert.doesNotMatch(cell, /border-top:/);
+  /* Area columns keep their vertical separation. */
+  assert.match(cell, /border-right:\s*1px solid var\(--cal-surface\)/);
+  assert.match(css, /\.cc-pmonth \.cc-pcell \{ border-top: 1px solid rgba\(148, 163, 184, 0\.28\); \}/);
+  assert.match(css, /\.cc-pmonth \.cc-pweek \{ box-shadow: inset 0 1px 0 rgba\(148, 163, 184, 0\.28\); \}/);
+  /* The old rule painted a border on every row, which is what looked gappy. */
+  assert.doesNotMatch(css, /\.cc-pmonth \.cc-pcell, \.cc-pmonth \.cc-pweek \{/);
+  assert.match(calendarJs, /classes\.push\("cc-pmonth"\)/);
+});
+
+test("portrait month boundaries are the only rows marked in the markup", () => {
+  const source = calendarJs.slice(calendarJs.indexOf("function portrait"), calendarJs.indexOf("function key("));
+  assert.match(source, /if \(index > 0 && months\.has\(index\)\) classes\.push\("cc-pmonth"\)/);
+  assert.doesNotMatch(source, /cc-pmonth[^\n]*index === 0/);
+});
