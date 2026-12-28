@@ -1,18 +1,10 @@
 import { BAND_COLOR, scaleColor, SOURCE_COLORS, sourceRow, YELLOW_GREEN } from "./colors.js";
 import { addDays, formatDay, monthName } from "./dates.js";
+import { el } from "./dom.js";
 import { pyFixed, pyRound } from "./stats.js";
 
-function el(tag, attrs = {}, children = []) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) {
-    if (value == null || value === false) continue;
-    if (key === "class") node.className = value;
-    else if (key === "text") node.textContent = value;
-    else node.setAttribute(key, String(value));
-  }
-  for (const child of children) node.append(child);
-  return node;
-}
+const PORTRAIT_WEEK_COL = 48;
+const PORTRAIT_AREA_COL = 33;
 
 function cellTip(area, cell) {
   const week = cell.week;
@@ -41,70 +33,83 @@ function monthMarks(weeks) {
   return marks;
 }
 
-export function buildCalendar(areas, scored, weeks, onSelect) {
-  const wrap = el("div", { class: "cc-wrap" });
-  if (weeks.length) {
-    const end = formatDay(addDays(weeks[weeks.length - 1], 6));
-    wrap.append(el("div", { class: "cc-title", text: `Week of ${formatDay(weeks[0])} → ${end}` }));
-  }
-  wrap.append(landscape(areas, scored, weeks, onSelect));
-  wrap.append(portrait(areas, scored, weeks, onSelect));
-  const bar = el("span", { class: "cc-bar" });
-  bar.style.background = `linear-gradient(90deg, ${YELLOW_GREEN.map(([, color]) => color).join(",")})`;
-  wrap.append(el("div", { class: "cc-legend" }, [
-    el("span", { text: "cold" }),
-    bar,
-    el("span", { text: "hot" }),
-  ]));
-  wrap.append(el("div", { class: "cc-keys" }, [
-    key("16-day forecast", "#f59e0b"),
-    key("seasonal", "#38bdf8"),
-    key("climate normal", "#64748b"),
-  ]));
-  wrap.append(el("p", {
-    class: "source-legend",
-    text: "Blue cold → green right → yellow-green → muted rust hot, centered on that area’s optimal. Color is temperature only. Bottom strip: amber = 16-day forecast, sky = seasonal, gray = climate normal.",
-  }));
-  return wrap;
-}
-
-function key(label, color) {
-  const dot = el("span", { class: "cc-dot" });
-  dot.style.background = color;
-  const span = el("span");
-  span.append(dot, document.createTextNode(label));
-  return span;
+function monthSpans(weeks) {
+  const spans = [];
+  let last = "";
+  weeks.forEach((week) => {
+    const key = week.slice(0, 7);
+    if (key !== last) {
+      spans.push({ label: monthName(week), span: 1, start: week });
+      last = key;
+    } else {
+      spans[spans.length - 1].span += 1;
+    }
+  });
+  return spans;
 }
 
 function bindCell(node, tip, onSelect) {
   node.title = tip;
   node.tabIndex = 0;
+  node.setAttribute("role", "gridcell");
+  node.dataset.tip = tip;
   const show = () => onSelect?.(tip);
   node.addEventListener("click", show);
   node.addEventListener("focus", show);
+}
+
+function head(weeks) {
+  const wrap = el("div", { class: "cal-head" });
+  const copy = el("div", { class: "cal-head-copy" });
+  if (weeks.length) {
+    const end = formatDay(addDays(weeks[weeks.length - 1], 6));
+    copy.append(el("p", { class: "cal-title", text: `Week of ${formatDay(weeks[0])} → ${end}` }));
+  }
+  copy.append(el("p", { class: "cal-sub" }, [
+    el("span", { class: "only-land", text: "One row per area, one column per week. Color is the high against that area’s ideal." }),
+    el("span", { class: "only-port", text: "One row per week, one column per area. Color is the high against that area’s ideal." }),
+  ]));
+  wrap.append(copy);
+
+  const bar = el("span", { class: "scale-bar" });
+  bar.style.background = `linear-gradient(90deg, ${YELLOW_GREEN.map(([, color]) => color).join(",")})`;
+  wrap.append(el("div", { class: "scale" }, [
+    el("div", { class: "scale-track" }, [
+      el("span", { class: "scale-end", text: "cold" }),
+      bar,
+      el("span", { class: "scale-end", text: "hot" }),
+    ]),
+    el("div", { class: "scale-ticks" }, [
+      el("span", { text: "−2σ" }),
+      el("span", { text: "right" }),
+      el("span", { text: "+2σ" }),
+    ]),
+  ]));
+  return wrap;
 }
 
 function landscape(areas, scored, weeks, onSelect) {
   const n = weeks.length;
   const scroll = el("div", { class: "cc-scroll" });
   const table = el("table", { class: "cc-table" });
-  if (n > 12) table.style.minWidth = `${124 + 20 * n}px`;
-  const months = monthMarks(weeks);
+  if (n > 12) table.style.minWidth = `${132 + 20 * n}px`;
+  const spans = monthSpans(weeks);
   const head = el("thead");
-  const monthRow = el("tr", {}, [el("th", { class: "cc-name" })]);
-  const dateRow = el("tr", { class: "cc-dates" }, [el("th", { class: "cc-name" })]);
+  const monthRow = el("tr", { class: "cc-months" }, [el("th", { class: "cc-name", text: "Area" })]);
+  for (const block of spans) {
+    const cell = el("th", { colspan: block.span, scope: "col" });
+    cell.append(el("span", { text: block.label }));
+    monthRow.append(cell);
+  }
+  const dateRow = el("tr", { class: "cc-dates" }, [el("th", { class: "cc-name", text: "Week of" })]);
   const step = n > 8 ? 2 : 1;
   weeks.forEach((week, index) => {
-    const month = months.get(index);
-    const monthCell = el("th");
-    if (month) monthCell.append(el("b", { text: month }));
-    monthRow.append(monthCell);
-    dateRow.append(el("th", { text: index % step === 0 ? String(Number(week.slice(8, 10))) : "" }));
+    dateRow.append(el("th", { scope: "col", text: index % step === 0 ? String(Number(week.slice(8, 10))) : "" }));
   });
   head.append(monthRow, dateRow);
   const body = el("tbody");
   for (const area of areas) {
-    const row = el("tr", {}, [el("th", { class: "cc-name", title: area.name, text: area.name })]);
+    const row = el("tr", {}, [el("th", { class: "cc-name", scope: "row", title: area.name, text: area.name })]);
     scored[area.id].forEach((cell, index) => {
       const tip = cellTip(area, cell);
       const swatch = el("div", { class: "cc-cell" });
@@ -118,7 +123,7 @@ function landscape(areas, scored, weeks, onSelect) {
   }
   if (areas.length && n) {
     const sources = sourceRow(areas.map((area) => scored[area.id]));
-    const row = el("tr", {}, [el("th", { class: "cc-name" })]);
+    const row = el("tr", { class: "cc-source-row" }, [el("th", { class: "cc-name", scope: "row", text: "Data source" })]);
     for (const value of sources) {
       const swatch = el("div", { class: "cc-src" });
       swatch.style.background = SOURCE_COLORS[value] || "#64748b";
@@ -133,9 +138,6 @@ function landscape(areas, scored, weeks, onSelect) {
   return land;
 }
 
-const PORTRAIT_WEEK_COL = 48;
-const PORTRAIT_AREA_COL = 33;
-
 function portrait(areas, scored, weeks, onSelect) {
   const scroll = el("div", { class: "cc-pscroll" });
   const table = el("table", { class: "cc-ptable" });
@@ -143,9 +145,9 @@ function portrait(areas, scored, weeks, onSelect) {
   const cols = el("colgroup");
   cols.append(el("col", { class: "cc-pweek-col" }));
   for (let i = 0; i < areas.length; i += 1) cols.append(el("col", { class: "cc-parea-col" }));
-  const headRow = el("tr", {}, [el("th", { class: "cc-pweek" })]);
+  const headRow = el("tr", {}, [el("th", { class: "cc-pweek", text: "Week" })]);
   for (const area of areas) {
-    const header = el("th", { title: area.name });
+    const header = el("th", { scope: "col", title: area.name });
     header.append(el("span", { class: "cc-parea", text: area.name }));
     headRow.append(header);
   }
@@ -156,7 +158,7 @@ function portrait(areas, scored, weeks, onSelect) {
     const classes = [];
     if (index === 0) classes.push("cc-pstart");
     if (index > 0 && months.has(index)) classes.push("cc-pmonth");
-    const label = el("th", { class: "cc-pweek" });
+    const label = el("th", { class: "cc-pweek", scope: "row" });
     if (sources.length) {
       const dot = el("span", { class: "cc-pdot", title: "Data source" });
       dot.style.background = SOURCE_COLORS[sources[index]] || "#64748b";
@@ -180,6 +182,33 @@ function portrait(areas, scored, weeks, onSelect) {
   const port = el("div", { class: "cc-port" }, [scroll]);
   if (areas.length > 9) port.append(el("div", { class: "cc-hint", text: "Swipe sideways to see every area." }));
   return port;
+}
+
+function key(label, color) {
+  const dot = el("span", { class: "cc-dot" });
+  dot.style.background = color;
+  return el("span", { class: "cc-key" }, [dot, document.createTextNode(label)]);
+}
+
+export function buildCalendar(areas, scored, weeks, onSelect) {
+  const wrap = el("div", { class: "cal" });
+  wrap.append(head(weeks));
+  const body = el("div", { class: "cal-body" });
+  body.append(landscape(areas, scored, weeks, onSelect));
+  body.append(portrait(areas, scored, weeks, onSelect));
+  wrap.append(body);
+  wrap.append(el("div", { class: "cal-foot" }, [
+    el("div", { class: "cc-keys" }, [
+      key("16-day forecast", SOURCE_COLORS[2]),
+      key("seasonal", SOURCE_COLORS[1]),
+      key("climate normal", SOURCE_COLORS[0]),
+    ]),
+    el("p", {
+      class: "cal-note",
+      text: "Color is temperature only, centered on each area’s ideal. The strip under the grid marks where the number came from.",
+    }),
+  ]));
+  return wrap;
 }
 
 export function bandDot(band) {
