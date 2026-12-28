@@ -8,7 +8,7 @@ export function effectiveSigma(sigmaF) {
 export function seasonBand(index) {
   if (index <= -1) return "cold";
   if (index < -0.5) return "cool";
-  if (index <= 0.5) return "right";
+  if (index <= 0.5) return "ideal";
   if (index <= 1) return "warm";
   return "hot";
 }

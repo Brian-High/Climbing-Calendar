@@ -94,10 +94,10 @@ class AssessCoverageTests(unittest.TestCase):
 
 
 class WeatherAnswerTests(unittest.TestCase):
-    def test_red_rocks_in_the_pocket(self):
+    def test_red_rocks_ideal_band(self):
         self.assertEqual(
-            weather_answer("Red Rocks", 68.2, "right"),
-            "Red Rocks · this week · 68° high · in the pocket",
+            weather_answer("Red Rocks", 68.2, "ideal"),
+            "Red Rocks · this week · 68° high · ideal",
         )
 
     def test_zion_cold_band(self):

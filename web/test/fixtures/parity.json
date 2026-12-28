@@ -10,7 +10,7 @@
     "expected": {
       "score": 0.8959566209925681,
       "temp_index": -0.46875,
-      "band": "right",
+      "band": "ideal",
       "t_opt_f": 70.0,
       "sigma_f": 16.0
     }

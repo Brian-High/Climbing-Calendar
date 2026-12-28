@@ -68,7 +68,7 @@ const scored = {
     week: { week_start: week, high_f: 60 + (index % 30), low_f: 40, precip_in: 0.1, source: index < 2 ? "forecast" : "climate" },
     score: 0.9,
     temp_index: ((index % 9) - 4) / 2,
-    band: "right",
+    band: "ideal",
     t_opt_f: 55,
     sigma_f: 16,
   })),

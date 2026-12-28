@@ -72,7 +72,7 @@ def _z_and_colorbar(palette: str, scored: dict[str, list[ScoredWeek]], areas: li
         len=0.72,
         y=0.58,
         tickvals=[-2, -1, 0, 1, 2],
-        ticktext=["cold", "cool", "right", "warm", "hot"],
+        ticktext=["cold", "cool", "ideal", "warm", "hot"],
     )
 
 
