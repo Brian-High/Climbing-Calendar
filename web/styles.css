@@ -1115,6 +1115,8 @@ input, select { background: none; border: 0; }
   letter-spacing: 0.02em;
 }
 .cc-table thead tr.cc-months th span { padding-left: 4px; }
+/* A month that owns a single week has no slack for the 4px lead-in, so drop it. */
+.cc-table thead tr.cc-months th[colspan="1"] span { padding-left: 0; }
 .cc-table thead th.cc-name { text-align: left; }
 .cc-table thead th.cc-name,
 .cc-table thead tr.cc-dates th:first-child { width: 132px; min-width: 132px; }

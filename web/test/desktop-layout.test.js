@@ -58,3 +58,11 @@ test("desktop cells have no per-cell border that could offset the columns", () =
   const cell = rule(".cc-cell");
   assert.doesNotMatch(cell, /border-(bottom|left|right|top):/);
 });
+
+test("a month label that owns a single week is not padded out of its column", () => {
+  /* The month row pads its label 4px to clear the column edge. A one-week
+     month has no room for that, so its label would overhang the next column. */
+  assert.match(css, /\.cc-table thead tr\.cc-months th span \{ padding-left: 4px; \}/);
+  assert.match(css, /\.cc-table thead tr\.cc-months th\[colspan="1"\] span \{ padding-left: 0; \}/);
+  assert.match(calendarJs, /el\("th", \{ colspan: block\.span, scope: "col" \}\)/);
+});
