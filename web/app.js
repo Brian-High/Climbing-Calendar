@@ -7,6 +7,7 @@ import { clear, el } from "./js/dom.js";
 import { brandMark, icon } from "./js/icons.js";
 import { FEATURED_AREAS, matchArea } from "./js/lookup.js";
 import { createPinMap } from "./js/map.js";
+import { placeErrorMessage } from "./js/places.js";
 import { fetchCityClimate, fetchForecast, fetchSeasonal, lookupHits, reverseGeocode } from "./js/remote.js";
 import { nextWeekAbsIndex, optimalPlusDistance, scoreWeeks } from "./js/scoring.js";
 import { pyFixed, pyRound } from "./js/stats.js";
@@ -371,7 +372,7 @@ function showWelcome() {
   );
   mountCombo(find, {
     label: "Crag, city, or ZIP",
-    placeholder: "Red Rocks, Las Vegas, or 87102",
+    placeholder: "Albuquerque, NM or 87122",
     button: "Show the weather",
   });
 }
@@ -504,7 +505,7 @@ function changePlace() {
 }
 
 async function openQuery(raw) {
-  const query = String(raw || "").trim().split(/\s+/).filter(Boolean).join(" ");
+  const query = String(raw || "").replace(/\s+/g, " ").trim().replace(/^[\s,]+|[\s,]+$/g, "");
   state.error = "";
   showError();
   if (!query) {
@@ -517,11 +518,11 @@ async function openQuery(raw) {
     openCrag(area);
     return;
   }
-  let found = { places: [], zipHit: null };
+  let found = { places: [], zipHit: null, failed: false };
   try {
     found = await lookupHits(query);
   } catch {
-    found = { places: [], zipHit: null };
+    found = { places: [], zipHit: null, failed: true };
   }
   if (found.zipHit) {
     openPlace({
@@ -549,7 +550,7 @@ async function openQuery(raw) {
     });
     return;
   }
-  state.error = `No place matched "${query}".`;
+  state.error = placeErrorMessage(query, { offline: found.failed });
   showError();
 }
 

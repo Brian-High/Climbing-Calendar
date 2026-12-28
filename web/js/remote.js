@@ -1,4 +1,5 @@
 import { cityLabel } from "./suggestions.js";
+import { parsePlaceQuery } from "./places.js";
 import { climateFromDaily } from "./weather.js";
 
 const ZIP_RE = /^(\d{5})(?:-\d{4})?$/;
@@ -187,19 +188,50 @@ export async function fetchCityClimate(area) {
 }
 
 export async function lookupHits(query) {
-  const text = String(query || "").trim().split(/\s+/).filter(Boolean).join(" ");
-  if (ZIP_RE.test(text)) {
-    const hit = await geocodeZip(text);
-    return { places: [], zipHit: hit };
-  }
-  if (text.length >= 3 && !/^\d+$/.test(text)) {
+  const parsed = parsePlaceQuery(query);
+  if (!parsed.text) return { places: [], zipHit: null, parsed, failed: false };
+
+  let failed = false;
+  /* ZIP first: it is the most precise part of "Albuquerque, NM 87122", and
+     Zippopotam answers where the city geocoder cannot. */
+  if (parsed.zip) {
+    let zipHit = null;
     try {
-      return { places: await searchPlaces(text, 5), zipHit: null };
+      zipHit = await geocodeZip(parsed.zip);
     } catch {
-      return { places: [], zipHit: null };
+      zipHit = null;
+      failed = true;
+    }
+    if (zipHit) {
+      const places = parsed.city ? (await safePlaces(`${parsed.city}, ${parsed.stateName || parsed.state}`, 3)).hits : [];
+      return { places, zipHit, parsed, failed: false };
     }
   }
-  return { places: [], zipHit: null };
+
+  const seen = new Set();
+  const places = [];
+  for (const candidate of parsed.candidates) {
+    if (candidate.kind === "zip") continue;
+    if (candidate.value.length < 3 || /^\d+$/.test(candidate.value)) continue;
+    const found = await safePlaces(candidate.value, 5);
+    if (found.failed) failed = true;
+    for (const hit of found.hits) {
+      const key = `${hit.name}|${hit.lat.toFixed(3)}|${hit.lon.toFixed(3)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      places.push(hit);
+    }
+    if (places.length) break;
+  }
+  return { places, zipHit: null, parsed, failed: failed && !places.length };
+}
+
+async function safePlaces(text, count) {
+  try {
+    return { hits: await searchPlaces(text, count), failed: false };
+  } catch {
+    return { hits: [], failed: true };
+  }
 }
 
 export { cityLabel };
