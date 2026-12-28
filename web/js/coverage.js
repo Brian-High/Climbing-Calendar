@@ -67,3 +67,30 @@ export function weatherAnswer(name, highF, band) {
   const phrase = BAND_PHRASE[band] || band;
   return `${name} · this week · ${pyRound(highF)}° high · ${phrase}`;
 }
+
+const BAND_TITLE = {
+  right: "In the pocket",
+  cold: "Cold",
+  cool: "A bit cold",
+  warm: "A bit warm",
+  hot: "Hot",
+};
+
+/** A plain-language reading of how far a week sits from an area's ideal. */
+export function bandTitle(band) {
+  return BAND_TITLE[band] || "—";
+}
+
+const SOURCE_LABEL = {
+  climate: "Local climate",
+  seasonal: "Seasonal outlook",
+  forecast: "Forecast",
+  synthetic: "Estimated",
+};
+
+/** Plain-language name for where an area's ideal high comes from. */
+export function sourceLabel(source) {
+  return SOURCE_LABEL[source] || "Estimated";
+}
+
+

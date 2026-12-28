@@ -879,11 +879,25 @@ input, select { background: none; border: 0; }
   margin-bottom: 0.85rem;
 }
 .cal-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.55rem;
   color: var(--ink-0);
   font-size: var(--fs-md);
   font-weight: 600;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+}
+.cal-range { white-space: nowrap; }
+.cal-count {
+  padding: 0.1rem 0.42rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  letter-spacing: 0;
 }
 .cal-sub { color: var(--ink-3); font-size: var(--fs-xs); }
 .cal-head .scale { width: min(15rem, 60%); }
@@ -1319,13 +1333,34 @@ select.text-input { appearance: none; padding-right: 1.8rem; background-image: l
 @media (max-width: 720px) {
   :root { --head-h: 58px; }
   .brand-sub { display: none; }
-  .site-head { gap: 0.55rem; padding: 0 0.9rem; }
-  .head-find { flex: 1 1 auto; width: auto; }
-  .head-find .combo { padding-right: 0.2rem; }
-  .head-find .combo-submit { width: 34px; min-height: 34px; padding: 0; border-radius: 50%; }
+  .site-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "brand add"
+      "find find";
+    align-items: center;
+    gap: 0.5rem 0.6rem;
+    height: auto;
+    padding: 0.55rem 0.9rem 0.7rem;
+  }
+  .site-head .brand { grid-area: brand; }
+  .site-head .head-spacer { display: none; }
+  .head-actions { display: contents; }
+  .head-find { grid-area: find; width: 100%; }
+  .head-find .combo { padding: 4px 4px 4px 0.8rem; gap: 0.45rem; }
+  .head-find .combo input { height: 38px; font-size: var(--fs-base); }
+  .head-find .combo-submit {
+    flex: none;
+    width: 38px;
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0;
+    border-radius: 50%;
+  }
   .head-find .combo-submit-text { display: none; }
   .head-find .combo-submit-icon { display: block; }
-  .head-add { width: 38px; min-height: 38px; padding: 0; }
+  .head-add { grid-area: add; width: 40px; min-height: 40px; padding: 0; }
   .head-add-text { display: none; }
   .search-card .combo { flex-wrap: wrap; padding: 0.45rem; gap: 0.45rem 0.5rem; }
   .search-card .combo .combo-icon { margin-left: 0.35rem; }
@@ -1350,7 +1385,17 @@ select.text-input { appearance: none; padding-right: 1.8rem; background-image: l
   .seg-label { display: none; }
   .distance { flex: 1 1 auto; }
   .filters > summary { min-height: 38px; }
-  .filters .panel { position: absolute; right: 0; left: auto; width: min(21rem, calc(100vw - 1.8rem)); top: 100%; margin-top: 0.5rem; }
+  .filters .panel {
+    position: absolute;
+    left: 0;
+    right: auto;
+    width: min(21rem, calc(100vw - 1.8rem));
+    max-width: calc(100vw - 1.8rem);
+    top: 100%;
+    margin-top: 0.5rem;
+    max-height: min(28rem, 68vh);
+    overflow: auto;
+  }
   .place-bar h1 { font-size: clamp(1.5rem, 7vw, 1.9rem); }
   .picks {
     display: flex;

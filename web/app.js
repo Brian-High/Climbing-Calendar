@@ -1,7 +1,7 @@
 import { ALBUQUERQUE, CLIMBING_TYPES, attachDistances, filterAreas, overlapMessage, findOverlappingArea, styleOffsetForTypes, US_CENTER, withFocus } from "./js/areas.js";
 import { bandDot, buildCalendar } from "./js/calendar.js";
 import { BAND_COLOR, scaleColor, YELLOW_GREEN } from "./js/colors.js";
-import { assessCoverage, weatherAnswer } from "./js/coverage.js";
+import { assessCoverage, bandTitle, sourceLabel, weatherAnswer } from "./js/coverage.js";
 import { MONTH_NAMES, formatDay, todayISO, weekStarts } from "./js/dates.js";
 import { clear, el } from "./js/dom.js";
 import { brandMark, icon } from "./js/icons.js";
@@ -10,7 +10,7 @@ import { createPinMap } from "./js/map.js";
 import { placeErrorMessage } from "./js/places.js";
 import { fetchCityClimate, fetchForecast, fetchSeasonal, lookupHits, reverseGeocode } from "./js/remote.js";
 import { nextWeekAbsIndex, optimalPlusDistance, scoreWeeks } from "./js/scoring.js";
-import { pyFixed, pyRound } from "./js/stats.js";
+import { pyRound } from "./js/stats.js";
 import { suggestionsFor, cityLabel, cleanSaved } from "./js/suggestions.js";
 import { profileForArea, syntheticClimate, weeklySeries } from "./js/weather.js";
 
@@ -130,19 +130,19 @@ function mountHeader({ search = false, onAdd = null } = {}) {
     const find = el("div", { id: "head-find", class: "head-find" });
     actions.append(find);
     mountCombo(find, {
-      placeholder: "Red Rocks or Las Vegas",
+      placeholder: "Crag, city, or ZIP",
       button: "Show",
       icon: "search",
       labelledBy: "Crag, city, or ZIP",
       compact: true,
     });
   }
+  head.append(actions);
   if (onAdd) {
     const add = el("button", { type: "button", class: "btn btn-primary head-add", "aria-label": "Add a climbing area" }, [icon("plus", 16), el("span", { class: "head-add-text", text: "Add area" })]);
     add.addEventListener("click", onAdd);
-    actions.append(add);
+    head.append(add);
   }
-  head.append(actions);
   return head;
 }
 
@@ -441,7 +441,10 @@ function showApp() {
         el("p", { id: "cell-detail", class: "cell-detail", "aria-live": "polite" }),
         el("div", { class: "results-foot" }, [
           el("button", { type: "button", class: "btn btn-ghost", id: "area-details" }, [icon("layers", 16), el("span", { text: "Area details" })]),
-          el("p", { class: "hint", text: "Tap any week for high, low, rain, and how far it sits from ideal." }),
+          el("p", {
+            class: "hint",
+            text: "Tap any week for high, low, rain, and how far it sits from ideal.",
+          }),
         ]),
         el("div", { id: "detail-table", hidden: true }),
       ]),
@@ -855,19 +858,22 @@ function renderPicks(rows, scored, label) {
 function renderDetails(rows, profiles, scored) {
   const mount = document.querySelector("#detail-table");
   if (!mount) return;
-  const head = el("thead", {}, [el("tr", {}, ["Area", "Region", "Miles", "Types", "Season", "T_opt °F", "|σ| next week", "T_opt source"].map((name) => el("th", { scope: "col", text: name })))]);
+  const columns = ["Area", "Region", "Miles", "Types", "Season", "Ideal high", "Next week vs ideal", "Ideal based on"];
+  const head = el("thead", {}, [el("tr", {}, columns.map((name) => el("th", { scope: "col", text: name })))]);
   const body = el("tbody");
   for (const area of rows) {
     const profile = profiles[area.id];
+    const week = scored[area.id] && scored[area.id].length > 1 ? scored[area.id][1] : scored[area.id] && scored[area.id][0];
+    const fit = week ? bandTitle(week.band) : "—";
     const values = [
       ["Area", area.name, "cell-name"],
       ["Region", area.region || area.state || "", ""],
-      ["Miles", area.distance_mi == null ? "" : String(area.distance_mi), "num"],
+      ["Miles", area.distance_mi == null ? "—" : `${pyRound(area.distance_mi)} mi`, "num"],
       ["Types", area.types.join(", "), "types"],
       ["Season", (area.peak_months || []).map((month) => MONTH_NAMES[month - 1]).join(", "), ""],
-      ["T_opt °F", pyFixed(profile.t_opt_f, 1), "num"],
-      ["|σ| next week", pyFixed(nextWeekAbsIndex(scored[area.id]), 2), "num"],
-      ["T_opt source", profile.source, ""],
+      ["Ideal high", `${pyRound(profile.t_opt_f)}°F`, "num"],
+      ["Next week vs ideal", fit, "fit"],
+      ["Ideal based on", sourceLabel(profile.source), ""],
     ];
     body.append(el("tr", {}, values.map(([label, value, className]) => el("td", { "data-label": label, class: className, text: String(value) }))));
   }

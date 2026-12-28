@@ -1,5 +1,6 @@
 import { BAND_COLOR, scaleColor, SOURCE_COLORS, sourceRow, YELLOW_GREEN } from "./colors.js";
-import { addDays, formatDay, monthName } from "./dates.js";
+import { bandTitle } from "./coverage.js";
+import { addDays, formatDay, formatRange, monthName } from "./dates.js";
 import { el } from "./dom.js";
 import { pyFixed, pyRound } from "./stats.js";
 
@@ -8,13 +9,12 @@ const PORTRAIT_AREA_COL = 33;
 
 function cellTip(area, cell) {
   const week = cell.week;
-  const versus = cell.temp_index < 0 ? "colder" : "warmer";
-  const band = cell.band.charAt(0).toUpperCase() + cell.band.slice(1);
+  const band = bandTitle(cell.band);
   const lines = [
     `${area.name} · week of ${formatDay(week.week_start)}`,
     `High ${pyRound(week.high_f)}°F  Low ${pyRound(week.low_f)}°F`,
     `Precip ${pyFixed(week.precip_in, 2)} in`,
-    `${band} · ${pyFixed(Math.abs(cell.temp_index), 1)}σ ${versus} than ${pyRound(cell.t_opt_f)}°F optimal`,
+    `${band} · ${pyRound(week.high_f)}°F high, ideal ${pyRound(cell.t_opt_f)}°F`,
   ];
   if (area.distance_mi != null) lines.push(`${pyRound(area.distance_mi)} mi`);
   return lines.join("\n");
@@ -62,8 +62,12 @@ function head(weeks) {
   const wrap = el("div", { class: "cal-head" });
   const copy = el("div", { class: "cal-head-copy" });
   if (weeks.length) {
-    const end = formatDay(addDays(weeks[weeks.length - 1], 6));
-    copy.append(el("p", { class: "cal-title", text: `Week of ${formatDay(weeks[0])} → ${end}` }));
+    const end = addDays(weeks[weeks.length - 1], 6);
+    const count = weeks.length;
+    copy.append(el("p", { class: "cal-title" }, [
+      el("span", { class: "cal-range", text: formatRange(weeks[0], end) }),
+      el("span", { class: "cal-count", text: `${count} weeks` }),
+    ]));
   }
   copy.append(el("p", { class: "cal-sub" }, [
     el("span", { class: "only-land", text: "One row per area, one column per week. Color is the high against that area’s ideal." }),
@@ -80,9 +84,7 @@ function head(weeks) {
       el("span", { class: "scale-end", text: "hot" }),
     ]),
     el("div", { class: "scale-ticks" }, [
-      el("span", { text: "−2σ" }),
-      el("span", { text: "right" }),
-      el("span", { text: "+2σ" }),
+      el("span", { text: "ideal" }),
     ]),
   ]));
   return wrap;
@@ -134,7 +136,12 @@ function landscape(areas, scored, weeks, onSelect) {
   table.append(head, body);
   scroll.append(table);
   const land = el("div", { class: "cc-land" }, [scroll]);
-  if (n > 12) land.append(el("div", { class: "cc-hint", text: "Swipe sideways to see every week." }));
+  if (n > 12) {
+    land.append(el("div", { class: "cc-hint" }, [
+      el("span", { class: "only-land", text: "Scroll sideways to see every week." }),
+      el("span", { class: "only-port", text: "Swipe sideways to see every week." }),
+    ]));
+  }
   return land;
 }
 
@@ -180,7 +187,12 @@ function portrait(areas, scored, weeks, onSelect) {
   table.append(cols, el("thead", {}, [headRow]), body);
   scroll.append(table);
   const port = el("div", { class: "cc-port" }, [scroll]);
-  if (areas.length > 9) port.append(el("div", { class: "cc-hint", text: "Swipe sideways to see every area." }));
+  if (areas.length > 9) {
+    port.append(el("div", { class: "cc-hint" }, [
+      el("span", { class: "only-land", text: "Scroll sideways to see every area." }),
+      el("span", { class: "only-port", text: "Swipe sideways to see every area." }),
+    ]));
+  }
   return port;
 }
 

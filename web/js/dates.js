@@ -62,6 +62,16 @@ export function formatDay(iso) {
   return `${MONTH_NAMES[date.getUTCMonth()]} ${date.getUTCDate()}`;
 }
 
+export function formatFullDay(iso) {
+  const date = new Date(parseISO(iso));
+  return `${MONTH_NAMES[date.getUTCMonth()]} ${date.getUTCDate()}, ${date.getUTCFullYear()}`;
+}
+
+/** "Dec 28, 2026 – Dec 20, 2027" for the first week and the last day it covers. */
+export function formatRange(startISO, endISO) {
+  return `${formatFullDay(startISO)} – ${formatFullDay(endISO)}`;
+}
+
 export function monthName(iso) {
   return MONTH_NAMES[new Date(parseISO(iso)).getUTCMonth()];
 }
