@@ -1,12 +1,17 @@
 import { ALBUQUERQUE, CLIMBING_TYPES, attachDistances, filterAreas, overlapMessage, findOverlappingArea, styleOffsetForTypes, US_CENTER, withFocus } from "./js/areas.js";
-import { assessCoverage, weatherAnswer } from "./js/coverage.js";
+import { bandDot, buildCalendar } from "./js/calendar.js";
+import { BAND_COLOR, scaleColor, YELLOW_GREEN } from "./js/colors.js";
+import { assessCoverage, bandTitle, sourceLabel, weatherAnswer } from "./js/coverage.js";
 import { MONTH_NAMES, formatDay, todayISO, weekStarts } from "./js/dates.js";
+import { clear, el } from "./js/dom.js";
+import { brandMark, icon } from "./js/icons.js";
 import { FEATURED_AREAS, matchArea } from "./js/lookup.js";
-import { suggestionsFor, cityLabel, cleanSaved } from "./js/suggestions.js";
-import { nextWeekAbsIndex, optimalPlusDistance, scoreWeeks } from "./js/scoring.js";
-import { pyFixed, pyRound } from "./js/stats.js";
-import { bandDot, buildCalendar } from "./js/table.js";
+import { createPinMap } from "./js/map.js";
+import { placeErrorMessage } from "./js/places.js";
 import { fetchCityClimate, fetchForecast, fetchSeasonal, lookupHits, reverseGeocode } from "./js/remote.js";
+import { nextWeekAbsIndex, optimalPlusDistance, scoreWeeks } from "./js/scoring.js";
+import { pyRound } from "./js/stats.js";
+import { suggestionsFor, cityLabel, cleanSaved } from "./js/suggestions.js";
 import { profileForArea, syntheticClimate, weeklySeries } from "./js/weather.js";
 
 const LOCATION_KEY = "cwc-location";
@@ -16,7 +21,8 @@ const CITY_KEY = "cwc-city-weather";
 const SORTS = ["Temperature", "Trip", "Near", "A–Z"];
 const ISSUE_URL = "https://github.com/Brian-High/Climbing-Calendar/issues/new";
 const SORT_HELP = "Temperature ranks areas by how close next week’s temperature is to each area’s ideal. Trip uses next week’s temperature, plus 0.5σ of penalty at the max-distance slider. Near orders areas by drive distance, closest first. A–Z orders areas alphabetically.";
-const HERO_COLORS = ["#1e4a8c", "#2f74c4", "#4ade80", "#16a34a", "#d4e05c", "#d4a090", "#b85a45"];
+const BAND_LABEL = { right: "In the pocket", cold: "Cold", cool: "Cool", warm: "Warm", hot: "Hot" };
+
 const COMFORT = [
   ["Match the climbing type", null],
   ["Cooler than a typical in-season day", -4],
@@ -57,18 +63,6 @@ const state = {
   loadingCity: false,
 };
 
-function el(tag, attrs = {}, children = []) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) {
-    if (value == null || value === false) continue;
-    if (key === "class") node.className = value;
-    else if (key === "text") node.textContent = value;
-    else node.setAttribute(key, String(value));
-  }
-  for (const child of children) node.append(child);
-  return node;
-}
-
 function readJSON(key) {
   try {
     return JSON.parse(localStorage.getItem(key) || "null");
@@ -103,25 +97,60 @@ function showError() {
   node.textContent = state.error || "";
 }
 
-function hero() {
-  const scale = el("div", { class: "scale", "aria-hidden": "true" });
-  for (const color of HERO_COLORS) {
-    const swatch = el("span");
-    swatch.style.background = color;
-    scale.append(swatch);
-  }
-  const title = el("h1");
-  title.append("When is the", el("br"), el("em", { text: "rock" }), el("br"), "right?");
-  return el("div", { class: "hero" }, [
-    el("p", { class: "eyebrow", text: "Climbing weather · Western US" }),
-    title,
-    el("p", { class: "lede", text: "Green weeks are in the pocket. Blue is cold. Rust is hot. Search a crag or a city to see the year." }),
-    scale,
-    el("div", { class: "scale-labels" }, [el("span", { text: "cold" }), el("span", { text: "right" }), el("span", { text: "hot" })]),
+function scaleMeter() {
+  const bar = el("span", { class: "scale-bar" });
+  bar.style.background = `linear-gradient(90deg, ${YELLOW_GREEN.map(([, color]) => color).join(",")})`;
+  return el("div", { class: "scale", "aria-hidden": "true" }, [
+    el("div", { class: "scale-track" }, [
+      el("span", { class: "scale-end", text: "cold" }),
+      bar,
+      el("span", { class: "scale-end", text: "hot" }),
+    ]),
   ]);
 }
 
-function mountCombo(parent, { label, placeholder, button, labelledBy }) {
+/* --------------------------------------------------------------------------
+   Header
+   -------------------------------------------------------------------------- */
+
+function mountHeader({ search = false, onAdd = null } = {}) {
+  const head = el("header", { class: "site-head" });
+  const brand = el("a", { class: "brand", href: "#", "aria-label": "Climbing Calendar home" }, [
+    brandMark(26),
+    el("span", { class: "brand-text", text: "Climbing Calendar" }),
+  ]);
+  brand.addEventListener("click", (event) => {
+    event.preventDefault();
+    changePlace();
+  });
+  head.append(brand, el("span", { class: "brand-sub", text: "Western US" }), el("span", { class: "head-spacer" }));
+
+  const actions = el("div", { class: "head-actions" });
+  if (search) {
+    const find = el("div", { id: "head-find", class: "head-find" });
+    actions.append(find);
+    mountCombo(find, {
+      placeholder: "Crag, city, or ZIP",
+      button: "Show",
+      icon: "search",
+      labelledBy: "Crag, city, or ZIP",
+      compact: true,
+    });
+  }
+  head.append(actions);
+  if (onAdd) {
+    const add = el("button", { type: "button", class: "btn btn-primary head-add", "aria-label": "Add a climbing area" }, [icon("plus", 16), el("span", { class: "head-add-text", text: "Add area" })]);
+    add.addEventListener("click", onAdd);
+    head.append(add);
+  }
+  return head;
+}
+
+/* --------------------------------------------------------------------------
+   Combo search
+   -------------------------------------------------------------------------- */
+
+function mountCombo(parent, { label, placeholder, button, labelledBy, icon: iconName = "search", compact = false }) {
   const input = el("input", {
     type: "text",
     autocomplete: "off",
@@ -130,20 +159,27 @@ function mountCombo(parent, { label, placeholder, button, labelledBy }) {
     "aria-autocomplete": "list",
     "aria-expanded": "false",
     placeholder,
-    id: parent.id === "find" ? "find-input" : "place-input",
+    id: parent.id === "find" ? "find-input" : parent.id === "head-find" ? "head-input" : "place-input",
   });
   if (!label) input.setAttribute("aria-label", labelledBy || "Crag, city, or ZIP");
   const list = el("ul", { class: "combo-list", role: "listbox" });
-  const show = el("button", { type: "button", class: "primary", text: button });
+  const show = el("button", { type: "button", class: "btn btn-primary combo-submit", "aria-label": button }, [el("span", { class: "combo-submit-text", text: button }), icon("arrow", 16, "combo-submit-icon")]);
+  const row = el("div", { class: "combo" });
+  if (iconName) row.append(icon(iconName, compact ? 16 : 18, "combo-icon"));
+  row.append(input, show, list);
   let items = [];
   let highlight = 0;
   let synced = false;
   let timer = 0;
   let request = 0;
 
+  function openList(open) {
+    row.classList.toggle("is-open", open);
+    input.setAttribute("aria-expanded", open && items.length ? "true" : "false");
+  }
+
   function paintList() {
     list.replaceChildren();
-    input.setAttribute("aria-expanded", items.length ? "true" : "false");
     items.forEach((item, index) => {
       const choice = el("button", { type: "button", role: "option" });
       choice.setAttribute("aria-selected", index === highlight ? "true" : "false");
@@ -154,6 +190,7 @@ function mountCombo(parent, { label, placeholder, button, labelledBy }) {
       });
       list.append(el("li", {}, [choice]));
     });
+    openList(true);
   }
 
   async function refresh() {
@@ -212,6 +249,7 @@ function mountCombo(parent, { label, placeholder, button, labelledBy }) {
 
   input.addEventListener("input", schedule);
   input.addEventListener("focus", () => { if (!synced) refresh(); });
+  input.addEventListener("blur", () => { window.setTimeout(() => openList(false), 120); });
   input.addEventListener("keydown", (event) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -227,24 +265,80 @@ function mountCombo(parent, { label, placeholder, button, labelledBy }) {
     }
   });
   show.addEventListener("click", () => openQuery(input.value));
-  const row = el("div", { class: "combo" });
-  row.append(input, show, list);
   if (label) parent.append(el("label", { class: "field-label", for: input.id, text: label }), row);
   else parent.append(row);
+}
+
+/* --------------------------------------------------------------------------
+   Welcome
+   -------------------------------------------------------------------------- */
+
+function previewCard() {
+  const weeks = weekStarts(todayISO(), 52);
+  const rows = el("div", { class: "preview-rows" });
+  const picks = FEATURED_AREAS.map(([areaId]) => state.areas.find((area) => area.id === areaId)).filter(Boolean).slice(0, 3);
+  for (const area of picks) {
+    const block = state.weather[area.id];
+    const profile = profileForArea(area, block);
+    const scored = scoreWeeks(profile, weeklySeries(profile, weeks, block && block.forecast, block && block.seasonal));
+    const strip = el("div", { class: "strip", "aria-hidden": "true" });
+    scored.forEach((cell, index) => {
+      const piece = el("span");
+      piece.style.background = scaleColor(cell.temp_index);
+      if (index === 0) piece.className = "is-now";
+      strip.append(piece);
+    });
+    const best = bestWindow(scored, 4);
+    rows.append(el("div", { class: "preview-row" }, [
+      el("div", { class: "preview-row-head" }, [
+        el("span", { class: "preview-name", text: area.name }),
+        el("span", { class: "preview-best", text: best ? `best ${best}` : "year at a glance" }),
+      ]),
+      strip,
+    ]));
+  }
+  return el("div", { class: "preview" }, [
+    el("div", { class: "preview-head" }, [
+      el("span", { class: "preview-title", text: "The year, at a glance" }),
+      el("span", { class: "preview-sub", text: "52 weeks" }),
+    ]),
+    rows,
+    el("div", { class: "preview-foot" }, [
+      el("span", { text: "Every crag, scored against its own ideal." }),
+      scaleMeter(),
+    ]),
+  ]);
+}
+
+function bestWindow(scored, width) {
+  let best = null;
+  let bestValue = Infinity;
+  for (let start = 0; start + width <= scored.length; start += 1) {
+    let total = 0;
+    for (let offset = 0; offset < width; offset += 1) total += Math.abs(scored[start + offset].temp_index);
+    if (total < bestValue) {
+      bestValue = total;
+      best = start;
+    }
+  }
+  if (best == null) return "";
+  const first = formatDay(scored[best].week.week_start);
+  const last = formatDay(scored[Math.min(best + width - 1, scored.length - 1)].week.week_start);
+  return `${first} – ${last}`;
 }
 
 function showWelcome() {
   state.view = "welcome";
   const root = document.querySelector("#app");
-  const pills = el("div", { class: "pills" });
+  const pills = el("div", { class: "chips" });
   for (const [areaId, label] of FEATURED_AREAS) {
     const area = state.areas.find((item) => item.id === areaId);
     if (!area) continue;
-    const button = el("button", { type: "button", class: "pill", text: label });
+    const button = el("button", { type: "button", class: "chip", text: label });
     button.addEventListener("click", () => openCrag(area));
     pills.append(button);
   }
-  const browse = el("button", { type: "button", class: "text", text: "Browse the New Mexico calendar" });
+  const browse = el("button", { type: "button", class: "link-btn" }, [icon("calendar", 16), el("span", { text: "Browse the New Mexico calendar" })]);
   browse.addEventListener("click", () => openPlace({
     kind: "place",
     label: ALBUQUERQUE.label,
@@ -254,44 +348,54 @@ function showWelcome() {
     detail: "City",
     elevation_m: null,
   }));
-  const add = el("button", { type: "button", class: "text", text: "Add a climbing area" });
+  const add = el("button", { type: "button", class: "link-btn" }, [icon("pin", 16), el("span", { text: "Add a climbing area" })]);
   add.addEventListener("click", () => openDialog(US_CENTER.lat, US_CENTER.lon, 4));
-  const find = el("div", { id: "welcome-find" });
-  root.replaceChildren(el("main", { class: "wrap" }, [
-    hero(),
+  const find = el("div", { id: "find", class: "search-card" });
+  const heroCopy = el("div", { class: "hero" }, [
+    el("p", { class: "eyebrow", text: "Climbing weather · Western US" }),
+    el("h1", {}, [document.createTextNode("When is the "), el("em", { text: "rock" }), document.createTextNode(" right?")]),
+    el("p", { class: "lede", text: "A year of climbing weather for Western crags and the cities you drive from. Green weeks are in the pocket. Blue is cold, rust is hot." }),
     find,
     el("p", { id: "here-caption", class: "hint", text: "Allow location to open the calendar on your city.", hidden: !state.askHere }),
     el("div", { id: "form-error", class: "form-error", role: "alert", hidden: !state.error, text: state.error || "" }),
-    el("p", { class: "field-label", text: "Or start from a crag" }),
+    el("p", { class: "chips-label", text: "Or start from a crag" }),
     pills,
-    el("div", { class: "quiet-row" }, [browse, add]),
-  ]));
+    el("div", { class: "welcome-links" }, [browse, add]),
+  ]);
+
+  root.replaceChildren(
+    mountHeader(),
+    el("main", { class: "wrap" }, [
+      state.weatherMissing ? el("p", { class: "warn", text: "Catalog weather has not been published yet. Showing a typical year." }) : el("span"),
+      el("div", { class: "hero-grid" }, [heroCopy, previewCard()]),
+    ]),
+  );
   mountCombo(find, {
     label: "Crag, city, or ZIP",
-    placeholder: "Red Rocks, Las Vegas, or 87102",
+    placeholder: "Albuquerque, NM or 87122",
     button: "Show the weather",
   });
-  if (state.weatherMissing) {
-    root.querySelector("main").prepend(el("p", { class: "warn", text: "Catalog weather has not been published yet. Showing a typical year." }));
-  }
 }
+
+/* --------------------------------------------------------------------------
+   App shell
+   -------------------------------------------------------------------------- */
 
 function showApp() {
   state.view = "app";
   const root = document.querySelector("#app");
-  const titleBox = el("div", {}, [
+  const title = el("h1", { id: "title" });
+  const placeCopy = el("div", { class: "place-copy" }, [
     el("p", { class: "eyebrow", id: "kicker", text: "Climbing weather" }),
-    el("h1", { id: "title" }),
-    el("button", { type: "button", class: "text", id: "change", text: "Change place" }),
+    title,
+    el("p", { id: "caption", class: "caption" }),
   ]);
-  const find = el("div", { id: "find" });
-  const add = el("button", { type: "button", class: "primary", text: "Add area" });
-  add.addEventListener("click", () => {
-    const home = state.home || ALBUQUERQUE;
-    openDialog(home.lat, home.lon, 5);
-  });
+
   const filters = filtersPanel();
-  const sortBar = el("div", { class: "seg", id: "sort-bar", title: SORT_HELP, role: "group", "aria-label": "Sort" });
+
+  const sortBar = el("div", { class: "seg", id: "sort-bar", title: SORT_HELP, role: "group", "aria-label": "Sort areas" }, [
+    el("span", { class: "seg-label", text: "Sort" }),
+  ]);
   for (const name of SORTS) {
     sortBar.append(el("button", { type: "button", "data-sort": name, text: name }));
   }
@@ -301,42 +405,59 @@ function showApp() {
     state.sort = button.dataset.sort;
     paint();
   });
-  const slider = el("input", { type: "range", min: "50", max: "1500", step: "25", value: String(state.maxDistance), id: "distance" });
+
+  const slider = el("input", { type: "range", min: "50", max: "1500", step: "25", value: String(state.maxDistance), id: "distance", "aria-label": "Maximum distance in miles" });
   slider.addEventListener("input", () => {
     state.maxDistance = Number(slider.value);
-    const out = document.querySelector("#distance-out");
-    if (out) out.textContent = slider.value;
     paint();
   });
-  root.replaceChildren(el("main", { class: "app-wrap" }, [
-    state.weatherMissing ? el("p", { class: "warn", text: "Catalog weather has not been published yet. Showing a typical year." }) : el("span"),
-    el("div", { class: "top" }, [titleBox, find, add, filters]),
-    el("div", { id: "form-error", class: "form-error", role: "alert", hidden: true }),
-    el("p", { id: "caption", class: "caption" }),
-    el("label", { class: "distance" }, [
-      document.createTextNode("Max distance (miles) "),
-      slider,
-      el("span", { id: "distance-out", text: String(state.maxDistance) }),
+  const distance = el("label", { class: "distance" }, [
+    el("span", { class: "distance-label", text: "Within" }),
+    slider,
+    el("output", { id: "distance-out", for: "distance" }, [document.createTextNode(String(state.maxDistance)), el("span", { text: " mi" })]),
+  ]);
+
+  root.replaceChildren(
+    mountHeader({
+      search: true,
+      onAdd: () => {
+        const home = state.home || ALBUQUERQUE;
+        openDialog(home.lat, home.lon, 5);
+      },
+    }),
+    el("main", { class: "app-wrap" }, [
+      state.weatherMissing ? el("p", { class: "warn", text: "Catalog weather has not been published yet. Showing a typical year." }) : el("span"),
+      el("div", { class: "place-bar" }, [
+        placeCopy,
+        el("div", { class: "place-actions" }, [filters]),
+      ]),
+      el("div", { class: "control-bar" }, [sortBar, distance]),
+      el("div", { id: "form-error", class: "form-error", role: "alert", hidden: true }),
+      el("div", { id: "coverage" }),
+      el("div", { id: "results" }, [
+        el("div", { id: "picks" }),
+        el("h2", { id: "answer", class: "answer" }),
+        el("div", { id: "table" }),
+        el("p", { id: "cell-detail", class: "cell-detail", "aria-live": "polite" }),
+        el("div", { class: "results-foot" }, [
+          el("button", { type: "button", class: "btn btn-ghost", id: "area-details" }, [icon("layers", 16), el("span", { text: "Area details" })]),
+          el("p", {
+            class: "hint",
+            text: "Tap any week for high, low, rain, and how far it sits from ideal.",
+          }),
+        ]),
+        el("div", { id: "detail-table", hidden: true }),
+      ]),
     ]),
-    el("div", { id: "coverage" }),
-    sortBar,
-    el("div", { id: "results" }, [
-      el("div", { id: "picks" }),
-      el("h2", { id: "answer", class: "answer" }),
-      el("div", { id: "table" }),
-      el("p", { id: "cell-detail", class: "cell-detail" }),
-      el("details", { class: "details", id: "area-details" }, [el("summary", { text: "Area details" }), el("div", { id: "detail-table" })]),
-    ]),
-  ]));
-  mountCombo(find, { placeholder: "Red Rocks or Las Vegas", button: "Show", labelledBy: "Crag, city, or ZIP" });
-  document.querySelector("#change").addEventListener("click", changePlace);
+  );
+  document.querySelector("#area-details").addEventListener("click", openDetails);
   paint();
 }
 
 function filtersPanel() {
-  const home = el("input", { type: "text", id: "home-filter", value: state.home ? state.home.label : "" });
+  const home = el("input", { type: "text", class: "text-input", id: "home-filter", value: state.home ? state.home.label : "", placeholder: "Crag, city, or ZIP" });
   home.addEventListener("change", () => openQuery(home.value));
-  const search = el("input", { type: "search", id: "area-search", value: state.search });
+  const search = el("input", { type: "search", class: "text-input", id: "area-search", value: state.search, placeholder: "Jemez, Red Rocks…" });
   search.addEventListener("input", () => {
     state.search = search.value;
     paint();
@@ -345,21 +466,31 @@ function filtersPanel() {
   for (const type of CLIMBING_TYPES) {
     const input = el("input", { type: "checkbox", value: type });
     if (state.types.includes(type)) input.checked = true;
-    const row = el("label", {}, [input, document.createTextNode(type)]);
-    types.append(row);
+    types.append(el("label", {}, [input, document.createTextNode(type)]));
   }
   types.addEventListener("change", () => {
     state.types = [...types.querySelectorAll("input:checked")].map((input) => input.value);
     paint();
   });
   const panel = el("div", { class: "panel" }, [
-    el("label", { text: "Home" }, [home]),
-    el("p", { class: "hint", text: "Crag, city, or US ZIP code." }),
-    el("p", { text: "Climbing type" }),
-    types,
-    el("label", { text: "Search areas" }, [search]),
+    el("div", { class: "panel-field" }, [
+      el("label", { for: "home-filter", text: "Home" }),
+      home,
+      el("p", { class: "hint", text: "Crag, city, or US ZIP code." }),
+    ]),
+    el("div", { class: "panel-field" }, [
+      el("p", { class: "panel-legend", text: "Climbing type" }),
+      types,
+    ]),
+    el("div", { class: "panel-field" }, [
+      el("label", { for: "area-search", text: "Search areas" }),
+      search,
+    ]),
   ]);
-  return el("details", { class: "filters" }, [el("summary", { text: "Filters" }), panel]);
+  return el("details", { class: "filters", id: "filters" }, [
+    el("summary", {}, [icon("sliders", 16), el("span", { text: "Filters" })]),
+    panel,
+  ]);
 }
 
 function changePlace() {
@@ -370,11 +501,14 @@ function changePlace() {
   state.error = "";
   showWelcome();
   const input = document.querySelector("#place-input");
-  if (input) input.value = label;
+  if (input) {
+    input.value = label;
+    if (window.matchMedia("(max-width: 720px)").matches) input.focus();
+  }
 }
 
 async function openQuery(raw) {
-  const query = String(raw || "").trim().split(/\s+/).filter(Boolean).join(" ");
+  const query = String(raw || "").replace(/\s+/g, " ").trim().replace(/^[\s,]+|[\s,]+$/g, "");
   state.error = "";
   showError();
   if (!query) {
@@ -387,11 +521,11 @@ async function openQuery(raw) {
     openCrag(area);
     return;
   }
-  let found = { places: [], zipHit: null };
+  let found = { places: [], zipHit: null, failed: false };
   try {
     found = await lookupHits(query);
   } catch {
-    found = { places: [], zipHit: null };
+    found = { places: [], zipHit: null, failed: true };
   }
   if (found.zipHit) {
     openPlace({
@@ -419,7 +553,7 @@ async function openQuery(raw) {
     });
     return;
   }
-  state.error = `No place matched "${query}".`;
+  state.error = placeErrorMessage(query, { offline: found.failed });
   showError();
 }
 
@@ -527,8 +661,14 @@ function paint() {
   if (!title) return;
   const focus = state.focusId ? state.areas.find((area) => area.id === state.focusId) : null;
   const placeName = focus ? focus.name : shortPlace(state.home.label);
-  document.querySelector("#kicker").textContent = focus ? "Climbing weather" : "";
-  title.textContent = focus ? focus.name : `Climbing weather near ${placeName}`;
+  const kicker = document.querySelector("#kicker");
+  if (kicker) kicker.textContent = focus ? "Climbing weather · crag" : "Climbing weather · city";
+  title.replaceChildren();
+  if (focus) {
+    title.append(document.createTextNode(focus.name));
+  } else {
+    title.append(document.createTextNode("Near "), el("span", { class: "accent", text: placeName }));
+  }
   const home = state.home;
   const distanced = attachDistances(state.areas, home.lat, home.lon);
   const listed = distanced.filter((area) => state.catalog !== "mine" && !state.hidden.has(area.id));
@@ -544,7 +684,7 @@ function paint() {
   });
   const typeLabel = state.types.length ? state.types.join(", ") : "all types";
   const noun = nearby.length === 1 ? "area" : "areas";
-  let caption = `From ${home.label} · ${nearby.length} ${noun} within ${state.maxDistance} mi · ${typeLabel} · week columns start this week`;
+  let caption = `From ${home.label} · ${nearby.length} ${noun} within ${state.maxDistance} mi · ${typeLabel}`;
   if (state.loadingCity) caption += " · Loading weather for this place…";
   document.querySelector("#caption").textContent = caption;
 
@@ -579,6 +719,7 @@ function paint() {
     rows = [focusArea, ...rows.filter((area) => area.id !== focusArea.id)];
   }
   let cityAnswer = "";
+  let cityBand = null;
   if (!focus && state.cityBlock) {
     const cityScored = scoreWeeks(
       state.cityBlock.climate,
@@ -586,6 +727,7 @@ function paint() {
     );
     if (cityScored.length) {
       cityAnswer = weatherAnswer(shortPlace(home.label), cityScored[0].week.high_f, cityScored[0].band);
+      cityBand = cityScored[0].band;
     }
   }
 
@@ -601,15 +743,21 @@ function paint() {
   const pickLabel = state.sort === "Trip" ? "Best next week, drive included" : state.sort === "Near" ? "Closest areas" : "Best next week";
   renderPicks(displayRows, scored, showCrags && state.sort !== "A–Z" ? pickLabel : "");
   const answer = document.querySelector("#answer");
+  let answerBand = null;
   if (focusArea && scored[focusArea.id]) {
     const week = scored[focusArea.id][0];
     answer.textContent = weatherAnswer(focusArea.name, week.week.high_f, week.band);
+    answerBand = week.band;
   } else {
     answer.textContent = cityAnswer;
+    answerBand = cityBand;
   }
+  answer.style.setProperty("--band", BAND_COLOR[answerBand] || "var(--accent)");
   const table = document.querySelector("#table");
   const details = document.querySelector("#area-details");
+  const foot = document.querySelector(".results-foot");
   const cellDetail = document.querySelector("#cell-detail");
+  if (foot) foot.hidden = !displayRows.length;
   if (displayRows.length) {
     table.hidden = false;
     if (details) details.hidden = false;
@@ -622,8 +770,8 @@ function paint() {
     table.replaceChildren();
     table.hidden = true;
     if (details) details.hidden = true;
-    const detailTable = document.querySelector("#detail-table");
-    if (detailTable) detailTable.replaceChildren();
+    const detailBody = document.querySelector("#detail-table");
+    if (detailBody) clear(detailBody);
     if (cellDetail) {
       cellDetail.textContent = "";
       cellDetail.hidden = true;
@@ -637,20 +785,22 @@ function renderCoverage(coverage, mount) {
     openDialog(home.lat, home.lon, 5);
   };
   if (coverage.prompt_add === "loud") {
-    const button = el("button", { type: "button", class: "primary", text: "Add a climbing area" });
+    const button = el("button", { type: "button", class: "btn btn-primary" }, [icon("plus", 16), el("span", { text: "Add a climbing area" })]);
     button.addEventListener("click", open);
-    mount.append(el("div", { class: "prompt" }, [
-      el("h2", { text: coverage.headline }),
-      el("p", { text: coverage.detail }),
+    mount.append(el("div", { class: "prompt is-loud" }, [
+      el("div", { class: "prompt-copy" }, [
+        el("h2", { text: coverage.headline }),
+        el("p", { text: coverage.detail }),
+      ]),
       button,
     ]));
     return;
   }
   if (coverage.prompt_add === "banner") {
-    const button = el("button", { type: "button", class: "ghost", text: "Add a climbing area" });
+    const button = el("button", { type: "button", class: "btn btn-ghost" }, [icon("plus", 16), el("span", { text: "Add a climbing area" })]);
     button.addEventListener("click", open);
     mount.append(el("div", { class: "prompt" }, [
-      el("p", { text: `${coverage.headline} ${coverage.detail}` }),
+      el("div", { class: "prompt-copy" }, [el("p", { text: `${coverage.headline} ${coverage.detail}` })]),
       button,
     ]));
     return;
@@ -666,55 +816,127 @@ function renderPicks(rows, scored, label) {
   if (!ranked.length) return;
   const sample = scored[ranked[0].id];
   const index = sample.length > 1 ? 1 : 0;
-  mount.append(el("p", { class: "picks-label", text: `${label} · ${formatDay(sample[index].week.week_start)}` }));
+  mount.append(el("div", { class: "picks-head" }, [
+    el("p", { class: "picks-label", text: label }),
+    el("span", { class: "picks-date", text: `week of ${formatDay(sample[index].week.week_start)}` }),
+  ]));
   const grid = el("div", { class: "picks" });
   ranked.forEach((area, position) => {
     const week = scored[area.id][index];
     const miles = area.distance_mi == null ? "—" : `${pyRound(area.distance_mi)} mi`;
-    const meta = el("div", { class: "pick-meta" });
-    const band = week.band.charAt(0).toUpperCase() + week.band.slice(1);
-    meta.append(bandDot(week.band), document.createTextNode(`${band} · ${pyRound(week.week.high_f)}° high · ${miles}`));
-    grid.append(el("div", { class: "pick" }, [
-      el("div", { class: "pick-index", text: String(position + 1).padStart(2, "0") }),
-      el("div", {}, [
-        el("div", { class: "pick-name", text: area.name }),
-        meta,
-        el("div", { class: "pick-region", text: `${area.region || ""} · ${area.types.join(", ")}`.replace(/^ · | · $/g, "") }),
+    const band = BAND_LABEL[week.band] || week.band;
+    const fit = Math.max(0.06, Math.min(1, week.score));
+    const meter = el("div", { class: "pick-meter", "aria-hidden": "true" }, [el("span")]);
+    meter.firstChild.style.width = `${Math.round(fit * 100)}%`;
+    meter.firstChild.style.background = BAND_COLOR[week.band] || "var(--accent)";
+    const card = el("button", { type: "button", class: "pick", "aria-label": `Open ${area.name}` }, [
+      el("div", { class: "pick-top" }, [
+        el("span", { class: "pick-index", text: String(position + 1).padStart(2, "0") }),
+        el("span", { class: "pick-name", text: area.name }),
       ]),
-    ]));
+      el("div", { class: "pick-now" }, [
+        bandDot(week.band),
+        el("span", { class: "band", text: band }),
+        el("span", { text: `· ${pyRound(week.week.high_f)}° high` }),
+        el("span", { text: `· ${miles}` }),
+      ]),
+      meter,
+      el("div", { class: "pick-meta" }, [
+        el("span", { text: area.region || area.state || "" }),
+        el("span", { text: area.types.join(", ") }),
+      ]),
+    ]);
+    card.addEventListener("click", () => {
+      const full = state.areas.find((candidate) => candidate.id === area.id);
+      if (full) openCrag(full);
+    });
+    grid.append(card);
   });
   mount.append(grid);
 }
 
 function renderDetails(rows, profiles, scored) {
   const mount = document.querySelector("#detail-table");
-  const table = el("table", {}, [
-    el("thead", {}, [el("tr", {}, ["Area", "Region", "Miles", "Types", "Season", "T_opt °F", "|σ| next week", "T_opt source"].map((name) => el("th", { text: name })))]),
-  ]);
+  if (!mount) return;
+  const columns = ["Area", "Region", "Miles", "Types", "Season", "Ideal high", "Next week vs ideal", "Ideal based on"];
+  const head = el("thead", {}, [el("tr", {}, columns.map((name) => el("th", { scope: "col", text: name })))]);
   const body = el("tbody");
   for (const area of rows) {
     const profile = profiles[area.id];
-    body.append(el("tr", {}, [
-      area.name,
-      area.region || area.state || "",
-      area.distance_mi == null ? "" : String(area.distance_mi),
-      area.types.join(", "),
-      (area.peak_months || []).map((month) => MONTH_NAMES[month - 1]).join(", "),
-      pyFixed(profile.t_opt_f, 1),
-      pyFixed(nextWeekAbsIndex(scored[area.id]), 2),
-      profile.source,
-    ].map((value) => el("td", { text: String(value) }))));
+    const week = scored[area.id] && scored[area.id].length > 1 ? scored[area.id][1] : scored[area.id] && scored[area.id][0];
+    const fit = week ? bandTitle(week.band) : "—";
+    const values = [
+      ["Area", area.name, "cell-name"],
+      ["Region", area.region || area.state || "", ""],
+      ["Miles", area.distance_mi == null ? "—" : `${pyRound(area.distance_mi)} mi`, "num"],
+      ["Types", area.types.join(", "), "types"],
+      ["Season", (area.peak_months || []).map((month) => MONTH_NAMES[month - 1]).join(", "), ""],
+      ["Ideal high", `${pyRound(profile.t_opt_f)}°F`, "num"],
+      ["Next week vs ideal", fit, "fit"],
+      ["Ideal based on", sourceLabel(profile.source), ""],
+    ];
+    body.append(el("tr", {}, values.map(([label, value, className]) => el("td", { "data-label": label, class: className, text: String(value) }))));
   }
-  table.append(body);
-  mount.replaceChildren(table);
+  mount.replaceChildren(el("table", { class: "detail-table" }, [head, body]));
 }
 
+/* --------------------------------------------------------------------------
+   Area details sheet
+   -------------------------------------------------------------------------- */
+
+let sheetNode = null;
+
+function openDetails() {
+  closeSheet();
+  const body = el("div", { class: "sheet-body" });
+  const rendered = document.querySelector("#detail-table");
+  if (rendered && rendered.firstChild) {
+    body.append(...[...rendered.childNodes].map((node) => node.cloneNode(true)));
+  } else {
+    body.append(el("p", { class: "hint", text: "Add a nearby area to see its season and ideal high." }));
+  }
+  const close = el("button", { type: "button", class: "icon-btn", "aria-label": "Close area details" }, [icon("close", 16)]);
+  close.addEventListener("click", closeSheet);
+  sheetNode = el("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "sheet-title" }, [
+    el("div", { class: "sheet-panel" }, [
+      el("div", { class: "sheet-head" }, [
+        el("div", {}, [
+          el("h2", { id: "sheet-title", text: "Area details" }),
+          el("p", { text: "Distance, season, ideal high, and where each area’s target comes from." }),
+        ]),
+        close,
+      ]),
+      body,
+    ]),
+  ]);
+  sheetNode.addEventListener("click", (event) => {
+    if (event.target === sheetNode) closeSheet();
+  });
+  document.body.append(sheetNode);
+  document.addEventListener("keydown", onSheetKey);
+  document.body.style.overflow = "hidden";
+}
+
+function onSheetKey(event) {
+  if (event.key === "Escape") closeSheet();
+}
+
+function closeSheet() {
+  document.removeEventListener("keydown", onSheetKey);
+  if (sheetNode) sheetNode.remove();
+  sheetNode = null;
+  document.body.style.overflow = "";
+}
+
+/* --------------------------------------------------------------------------
+   Add-area dialog
+   -------------------------------------------------------------------------- */
+
 let dialogNode = null;
-let activeMap = null;
 
 function openDialog(lat, lon, zoom) {
   if (dialogNode) closeDialog();
-  const name = el("input", { type: "text", id: "crag-name" });
+  const name = el("input", { type: "text", class: "text-input", id: "crag-name", placeholder: "Area name" });
   const typeBox = el("div", { class: "checks" });
   for (const type of CLIMBING_TYPES) {
     const input = el("input", { type: "checkbox", value: type });
@@ -735,9 +957,9 @@ function openDialog(lat, lon, zoom) {
     });
     presets.append(button);
   }
-  const comfort = el("select");
+  const comfort = el("select", { class: "text-input", id: "comfort" });
   for (const [label] of COMFORT) comfort.append(el("option", { value: label, text: label }));
-  const catalog = el("select");
+  const catalog = el("select", { class: "text-input", id: "catalog" });
   catalog.append(el("option", { value: "merged", text: "Built-in list plus mine" }));
   catalog.append(el("option", { value: "mine", text: "Only areas I add" }));
   catalog.value = state.catalog;
@@ -757,17 +979,19 @@ function openDialog(lat, lon, zoom) {
     localStorage.setItem(HIDDEN_KEY, JSON.stringify([...state.hidden]));
     paint();
   });
-  const search = el("input", { type: "search", placeholder: "Fontainebleau, or Red River Gorge" });
+  const search = el("input", { type: "search", class: "text-input", id: "place-search", placeholder: "Fontainebleau, or Red River Gorge" });
   const matches = el("ul", { class: "match-list" });
   const overlap = el("p", { class: "form-error", hidden: true, role: "alert" });
   const formError = el("p", { class: "form-error", hidden: true, role: "alert" });
-  const mapNode = el("div", { class: "map", id: "pin-map" });
-  const link = el("p", { hidden: true });
   let pin = null;
-  let marker = null;
-  let map = null;
-  let pinIcon = null;
   let meta = { region: "", elevation_m: null, state: "" };
+
+  const pinMap = createPinMap({
+    lat,
+    lon,
+    onPick: (nextLat, nextLon) => setPin(nextLat, nextLon),
+  });
+  const mapNode = el("div", { class: "map-frame", id: "pin-map" }, [pinMap.node]);
 
   function selectedTypes() {
     return [...typeBox.querySelectorAll("input:checked")].map((input) => input.value);
@@ -788,14 +1012,10 @@ function openDialog(lat, lon, zoom) {
     const rounded = [Math.round(nextLat * 1e5) / 1e5, Math.round(nextLon * 1e5) / 1e5];
     if (pin && Math.abs(pin[0] - rounded[0]) <= 1e-4 && Math.abs(pin[1] - rounded[1]) <= 1e-4) return;
     pin = rounded;
-    if (map && pinIcon) {
-      if (!marker) marker = globalThis.L.marker(pin, { icon: pinIcon }).addTo(map);
-      else marker.setLatLng(pin);
-    }
     showOverlap();
   }
 
-  const searchButton = el("button", { type: "button", class: "ghost", text: "Search" });
+  const searchButton = el("button", { type: "button", class: "btn btn-ghost", text: "Search" });
   searchButton.addEventListener("click", async () => {
     matches.replaceChildren();
     let hits = [];
@@ -809,17 +1029,17 @@ function openDialog(lat, lon, zoom) {
       return;
     }
     for (const hit of hits) {
-      const use = el("button", { type: "button", class: "text", text: `Use ${hit.label}` });
+      const use = el("button", { type: "button", class: "btn btn-quiet", text: `Use ${hit.label}` });
       use.addEventListener("click", () => {
         if (!name.value.trim()) name.value = hit.name;
         meta = { region: hit.region, elevation_m: hit.elevation_m, state: hit.state };
         setPin(hit.lat, hit.lon);
-        if (map) map.setView(pin, 8);
+        pinMap.setPin(hit.lat, hit.lon);
       });
       matches.append(el("li", {}, [el("span", { text: hit.label }), use]));
     }
   });
-  const save = el("button", { type: "button", class: "primary", text: "Propose this crag" });
+  const save = el("button", { type: "button", class: "btn btn-primary", text: "Propose this crag" });
   save.addEventListener("click", () => {
     const errors = [];
     const cragName = name.value.trim();
@@ -828,7 +1048,7 @@ function openDialog(lat, lon, zoom) {
     if (!cragName) errors.push("Give the area a name.");
     if (!types.length) errors.push("Choose at least one climbing type.");
     if (!months.length) errors.push("Mark at least one in-season month. Shoulder is the usual rock season.");
-    if (!pin || (pin[0] === 0 && pin[1] === 0)) errors.push("Search for the place, click the map, or enter a pin.");
+    if (!pin || (pin[0] === 0 && pin[1] === 0)) errors.push("Search for the place or tap the map to drop a pin.");
     const clash = pin ? showOverlap() : null;
     if (clash) errors.push(overlap.textContent);
     if (errors.length) {
@@ -863,38 +1083,49 @@ function openDialog(lat, lon, zoom) {
     link.replaceChildren(document.createTextNode("If the issue did not open, "), el("a", { class: "issue-link", href: url, target: "_blank", rel: "noopener", text: "propose the crag on GitHub" }), document.createTextNode("."));
     if (opened) formError.hidden = true;
   });
-  const close = el("button", { type: "button", class: "text", text: "Close" });
+  const link = el("p", { class: "hint", hidden: true });
+  const close = el("button", { type: "button", class: "icon-btn", "aria-label": "Close" }, [icon("close", 16)]);
   close.addEventListener("click", closeDialog);
+
   dialogNode = el("div", { class: "backdrop", role: "dialog", "aria-modal": "true", "aria-labelledby": "dialog-title" }, [
     el("div", { class: "dialog" }, [
       el("div", { class: "dialog-head" }, [
         el("div", {}, [
-          el("h2", { id: "dialog-title", text: "Climbing areas" }),
-          el("p", { text: "Search for a place or click the map to drop a pin. Name the crag and mark the months when it is in season. Green weeks are daytime highs near the usual high in those months." }),
-          el("p", { class: "hint", text: "This opens a GitHub issue. The crag joins the shared list when it is added to the catalog. Nothing is saved on a server for this browser." }),
+          el("h2", { id: "dialog-title", text: "Add a climbing area" }),
+          el("p", { text: "Search a place or tap the map to drop a pin. Name the crag and mark the months it is in season. Green weeks are highs near the usual high in those months." }),
         ]),
         close,
       ]),
-      el("label", { text: "Catalog" }, [catalog]),
-      el("p", { text: "Hide built-in areas on this computer" }),
-      hide,
-      el("p", { class: "hint", text: "Proposed crags appear in the calendar after they are added to the shared list. Only areas I add hides the built-in list on this computer." }),
-      el("label", { text: "Search place" }, [search]),
-      searchButton,
-      matches,
-      el("p", { class: "hint", text: "Click the map to drop a pin. Pan across the US, or search for a place above." }),
-      mapNode,
-      overlap,
-      el("label", { text: "Name" }, [name]),
-      el("p", { text: "Climbing type" }),
-      typeBox,
-      el("p", { text: "In-season months" }),
-      presets,
-      monthBox,
-      el("label", { text: "Comfort" }, [comfort]),
-      formError,
-      save,
-      link,
+      el("div", { class: "dialog-section" }, [
+        el("h3", { text: "Place" }),
+        el("div", { class: "field-row" }, [search, searchButton]),
+        matches,
+        mapNode,
+        overlap,
+      ]),
+      el("div", { class: "dialog-section" }, [
+        el("h3", { text: "The crag" }),
+        el("label", { class: "field-label", for: "crag-name", text: "Name" }),
+        name,
+        el("p", { class: "field-label", text: "Climbing type" }),
+        typeBox,
+        el("p", { class: "field-label", text: "In-season months" }),
+        presets,
+        monthBox,
+        el("label", { class: "field-label", for: "comfort", text: "Comfort" }),
+        comfort,
+        formError,
+        save,
+        link,
+        el("p", { class: "hint", text: "This opens a GitHub issue. The crag joins the shared list once it is added to the catalog. Nothing is saved on a server for this browser." }),
+      ]),
+      el("div", { class: "dialog-section" }, [
+        el("h3", { text: "This computer" }),
+        el("label", { class: "field-label", for: "catalog", text: "Catalog" }),
+        catalog,
+        el("p", { class: "field-label", text: "Hide built-in areas" }),
+        hide,
+      ]),
     ]),
   ]);
   dialogNode.addEventListener("click", (event) => {
@@ -902,26 +1133,7 @@ function openDialog(lat, lon, zoom) {
   });
   document.body.append(dialogNode);
   document.addEventListener("keydown", onDialogKey);
-  if (!globalThis.L) {
-    mapNode.textContent = "The map could not load. Check the connection and try again.";
-    return;
-  }
-  const L = globalThis.L;
-  pinIcon = L.icon({
-    iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
-    iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
-    shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
-    iconSize: [25, 41],
-    iconAnchor: [12, 41],
-  });
-  map = L.map(mapNode).setView([lat, lon], zoom);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 18,
-    attribution: "&copy; OpenStreetMap",
-  }).addTo(map);
-  map.on("click", (event) => setPin(event.latlng.lat, event.latlng.lng));
-  activeMap = map;
-  window.setTimeout(() => map.invalidateSize(), 200);
+  document.body.style.overflow = "hidden";
 }
 
 function onDialogKey(event) {
@@ -930,14 +1142,15 @@ function onDialogKey(event) {
 
 function closeDialog() {
   document.removeEventListener("keydown", onDialogKey);
-  if (activeMap) {
-    activeMap.remove();
-    activeMap = null;
-  }
   if (dialogNode) dialogNode.remove();
   dialogNode = null;
+  document.body.style.overflow = "";
   paint();
 }
+
+/* --------------------------------------------------------------------------
+   Boot
+   -------------------------------------------------------------------------- */
 
 function requestHere() {
   state.askHere = true;

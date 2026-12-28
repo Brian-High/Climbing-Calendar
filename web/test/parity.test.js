@@ -65,7 +65,7 @@ test("week blend matches weekly_series", () => {
   });
 });
 
-test("scale color matches the Plotly stops", () => {
+test("scale color matches the Python palette stops", () => {
   assert.equal(scaleColor(0), "#16a34a");
   assert.equal(scaleColor(fixture.scale_color.index), fixture.scale_color.hex);
 });
