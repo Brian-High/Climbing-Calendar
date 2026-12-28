@@ -10,7 +10,7 @@ TEMP_INDEX_CLIP = 2.5
 # Floor on the color/ranking band so green covers a usable climbing window,
 # not just the narrow std-dev of peak-season highs.
 MIN_BAND_F = 16.0
-BANDS = ("cold", "cool", "right", "warm", "hot")
+BANDS = ("cold", "cool", "ideal", "warm", "hot")
 BAND_INDEX = {name: i for i, name in enumerate(BANDS)}
 
 
@@ -24,7 +24,7 @@ def season_band(index: float) -> str:
     if index < -0.5:
         return "cool"
     if index <= 0.5:
-        return "right"
+        return "ideal"
     if index <= 1.0:
         return "warm"
     return "hot"
@@ -96,9 +96,9 @@ def next_week_abs_index(scored: list[ScoredWeek]) -> float:
 def season_curve_key(scored: list[ScoredWeek]) -> float:
     """Circular week of the green/optimal season, in [0, n).
 
-    Neighboring rows then share the same bell of green, with cold and hot as
-    pockets. The year wraps, so late-summer green at both ends of the calendar
-    counts as one season, not two.
+    Neighboring rows then share the same bell of green, with cold and hot at
+    the edges. The year wraps, so late-summer green at both ends of the
+    calendar counts as one season, not two.
     """
     n = len(scored)
     if n == 0:

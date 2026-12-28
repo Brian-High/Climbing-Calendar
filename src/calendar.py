@@ -72,7 +72,7 @@ def _z_and_colorbar(palette: str, scored: dict[str, list[ScoredWeek]], areas: li
         len=0.72,
         y=0.58,
         tickvals=[-2, -1, 0, 1, 2],
-        ticktext=["cold", "cool", "right", "warm", "hot"],
+        ticktext=["cold", "cool", "ideal", "warm", "hot"],
     )
 
 
@@ -507,7 +507,7 @@ def empty_figure(message: str) -> go.Figure:
 def source_legend(palette: str = DEFAULT_PALETTE) -> str:
     return (
         (
-            "Blue cold → green right → yellow-green → muted rust hot, centered on that area’s optimal. "
+            "Blue cold → green ideal → yellow-green → muted rust hot, centered on that area’s optimal. "
             "Color is temperature only. "
             "Bottom strip: amber = 16-day forecast, sky = seasonal, gray = climate normal."
             )

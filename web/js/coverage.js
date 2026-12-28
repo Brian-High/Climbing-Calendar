@@ -1,7 +1,7 @@
 import { pyRound } from "./stats.js";
 
 const BAND_PHRASE = {
-  right: "in the pocket",
+  ideal: "ideal",
   cold: "cold",
   cool: "cool",
   warm: "warm",
@@ -63,22 +63,47 @@ export function assessCoverage(nearby, visible, nearestMi, { place, maxDistance 
   };
 }
 
-export function weatherAnswer(name, highF, band) {
-  const phrase = BAND_PHRASE[band] || band;
-  return `${name} · this week · ${pyRound(highF)}° high · ${phrase}`;
-}
-
 const BAND_TITLE = {
-  right: "In the pocket",
+  ideal: "Ideal",
   cold: "Cold",
-  cool: "A bit cold",
-  warm: "A bit warm",
+  cool: "Cool",
+  warm: "Warm",
   hot: "Hot",
 };
 
 /** A plain-language reading of how far a week sits from an area's ideal. */
 export function bandTitle(band) {
   return BAND_TITLE[band] || "—";
+}
+
+/**
+ * "3° below ideal" / "4° above ideal", or "" when the high is on the ideal.
+ * Whole degrees, because the forecast is not more precise than that.
+ */
+export function idealDelta(highF, tOptF) {
+  if (highF == null || tOptF == null) return "";
+  const delta = pyRound(Number(highF) - Number(tOptF));
+  if (!Number.isFinite(delta) || delta === 0) return "";
+  return `${Math.abs(delta)}° ${delta < 0 ? "below" : "above"} ideal`;
+}
+
+/**
+ * The one-line reading of a week: "Cold · 7° below ideal", "2° above ideal",
+ * or "Ideal" when the high sits on the sweet spot. The bar no longer repeats
+ * the delta, so the status line is where it belongs.
+ */
+export function bandStatus(band, highF, tOptF) {
+  const delta = idealDelta(highF, tOptF);
+  if (band === "ideal") return delta || "Ideal";
+  const title = bandTitle(band);
+  return delta ? `${title} · ${delta}` : title;
+}
+
+export function weatherAnswer(name, highF, band, tOptF = null) {
+  const phrase = BAND_PHRASE[band] || band;
+  const delta = tOptF == null || band === "ideal" ? "" : idealDelta(highF, tOptF);
+  const status = delta ? `${phrase}, ${delta}` : phrase;
+  return `${name} · this week · ${pyRound(highF)}° high · ${status}`;
 }
 
 const SOURCE_LABEL = {
@@ -92,5 +117,3 @@ const SOURCE_LABEL = {
 export function sourceLabel(source) {
   return SOURCE_LABEL[source] || "Estimated";
 }
-
-

@@ -88,7 +88,7 @@ SEASON_PRESETS = {
 BAND_COLOR = {
     "cold": "#60a5fa",
     "cool": "#7dd3fc",
-    "right": "#4ade80",
+    "ideal": "#4ade80",
     "warm": "#d4e05c",
     "hot": "#e7a08c",
 }
@@ -893,8 +893,8 @@ def _hero() -> None:
         """
         <div class="hero">
           <div class="eyebrow">Climbing weather · Western US</div>
-          <h1>When is the<br><em>rock</em><br>right?</h1>
-          <p class="lede">Green weeks are in the pocket. Blue is cold. Rust is hot. Search a crag or a city to see the year.</p>
+          <h1>When is the<br><em>rock</em><br>best?</h1>
+          <p class="lede">Green weeks are ideal. Blue is cold. Rust is hot. Search a crag or a city to see the year.</p>
           <div class="scale" aria-hidden="true">
             <span style="background:#1e4a8c"></span>
             <span style="background:#2f74c4"></span>
@@ -904,7 +904,7 @@ def _hero() -> None:
             <span style="background:#d4a090"></span>
             <span style="background:#b85a45"></span>
           </div>
-          <div class="scale-labels"><span>cold</span><span>right</span><span>hot</span></div>
+          <div class="scale-labels"><span>cold</span><span>ideal</span><span>hot</span></div>
         </div>
         """,
         unsafe_allow_html=True,

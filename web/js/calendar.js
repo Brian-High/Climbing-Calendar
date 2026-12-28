@@ -1,5 +1,5 @@
 import { BAND_COLOR, scaleColor, SOURCE_COLORS, sourceRow, YELLOW_GREEN } from "./colors.js";
-import { bandTitle } from "./coverage.js";
+import { bandStatus } from "./coverage.js";
 import { addDays, formatDay, formatRange, monthName } from "./dates.js";
 import { el } from "./dom.js";
 import { pyFixed, pyRound } from "./stats.js";
@@ -9,12 +9,11 @@ const PORTRAIT_AREA_COL = 33;
 
 function cellTip(area, cell) {
   const week = cell.week;
-  const band = bandTitle(cell.band);
   const lines = [
     `${area.name} · week of ${formatDay(week.week_start)}`,
     `High ${pyRound(week.high_f)}°F  Low ${pyRound(week.low_f)}°F`,
     `Precip ${pyFixed(week.precip_in, 2)} in`,
-    `${band} · ${pyRound(week.high_f)}°F high, ideal ${pyRound(cell.t_opt_f)}°F`,
+    `${bandStatus(cell.band, week.high_f, cell.t_opt_f)} · ideal ${pyRound(cell.t_opt_f)}°F`,
   ];
   if (area.distance_mi != null) lines.push(`${pyRound(area.distance_mi)} mi`);
   return lines.join("\n");
@@ -95,6 +94,11 @@ function landscape(areas, scored, weeks, onSelect) {
   const scroll = el("div", { class: "cc-scroll" });
   const table = el("table", { class: "cc-table" });
   if (n > 12) table.style.minWidth = `${132 + 20 * n}px`;
+  /* Fixed layout with an explicit colgroup: every week column is exactly the
+     same width, and the month row's colspans land on those same edges. */
+  const cols = el("colgroup");
+  cols.append(el("col", { class: "cc-name-col" }));
+  for (let index = 0; index < n; index += 1) cols.append(el("col", { class: "cc-week-col" }));
   const spans = monthSpans(weeks);
   const head = el("thead");
   const monthRow = el("tr", { class: "cc-months" }, [el("th", { class: "cc-name", text: "Area" })]);
@@ -133,7 +137,7 @@ function landscape(areas, scored, weeks, onSelect) {
     }
     body.append(row);
   }
-  table.append(head, body);
+  table.append(cols, head, body);
   scroll.append(table);
   const land = el("div", { class: "cc-land" }, [scroll]);
   if (n > 12) {

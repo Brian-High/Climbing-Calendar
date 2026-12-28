@@ -86,7 +86,7 @@ def assess_coverage(
 
 
 BAND_PHRASE = {
-    "right": "in the pocket",
+    "ideal": "ideal",
     "cold": "cold",
     "cool": "cool",
     "warm": "warm",
@@ -95,6 +95,6 @@ BAND_PHRASE = {
 
 
 def weather_answer(name: str, high_f: float, band: str) -> str:
-    """Example: 'Red Rocks · this week · 68° high · in the pocket'"""
+    """Example: 'Red Rocks · this week · 68° high · ideal'"""
     phrase = BAND_PHRASE.get(band, band)
     return f"{name} · this week · {high_f:.0f}° high · {phrase}"

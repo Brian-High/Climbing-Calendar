@@ -64,7 +64,7 @@ test("coverage prompts and the one-line answer", () => {
   const sparse = assessCoverage(2, 2, 18, { place: "Las Vegas", maxDistance: 200 });
   assert.equal(sparse.prompt_add, "banner");
   assert.equal(sparse.show_chart, true);
-  assert.equal(weatherAnswer("Red Rocks", 68.4, "right"), "Red Rocks · this week · 68° high · in the pocket");
+  assert.equal(weatherAnswer("Red Rocks", 68.4, "ideal"), "Red Rocks · this week · 68° high · ideal");
   assert.equal(weatherAnswer("Red Rocks", 68.5, "cold"), "Red Rocks · this week · 68° high · cold");
 });
 

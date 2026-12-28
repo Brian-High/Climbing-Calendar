@@ -14,7 +14,7 @@ export const SOURCE_COLORS = { 2: "#f59e0b", 1: "#38bdf8", 0: "#64748b" };
 export const BAND_COLOR = {
   cold: "#60a5fa",
   cool: "#7dd3fc",
-  right: "#4ade80",
+  ideal: "#4ade80",
   warm: "#d4e05c",
   hot: "#e7a08c",
 };
